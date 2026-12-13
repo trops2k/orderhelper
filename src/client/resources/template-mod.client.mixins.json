@@ -1,11 +1,9 @@
 {
 	"required": true,
-	"package": "com.example.client.mixin",
+	"package": "com.example.mixin.client",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
-		"ExampleClientMixin",
-		"ChatComponentMixin",
-		"ChatScreenMixin"
+		"AbstractSignEditScreenAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1
