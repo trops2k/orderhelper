@@ -71,9 +71,8 @@ public final class OrderHelperClient implements ClientModInitializer {
     }
 
     enum State {
-        IDLE, OPEN_ORDER, OPEN_SEARCH, FIND_ORDER,
-        DELIVERY, CONFIRM, WAIT_RESULT, SPAWNER_OPEN, SPAWNER_DROP,
-        SPAWNER_COLLECT, SPAWNER_SELL, SPAWNER_WAIT
+        IDLE, OPEN_ORDER, FIND_ORDER, DELIVERY, CONFIRM, WAIT_RESULT,
+        SPAWNER_OPEN, SPAWNER_DROP, SPAWNER_COLLECT, SPAWNER_SELL, SPAWNER_WAIT
     }
 
     static final class Bot {
@@ -123,17 +122,8 @@ public final class OrderHelperClient implements ClientModInitializer {
             switch (this.state) {
                 case OPEN_ORDER -> {
                     this.sendOrder(c);
-                    this.state = State.OPEN_SEARCH;
-                    this.pause(15);
-                }
-                case OPEN_SEARCH -> {
-                    if (!this.isHandled(c)) {
-                        this.sendOrder(c);
-                        this.pause(15);
-                        return;
-                    }
                     this.state = State.FIND_ORDER;
-                    this.pause(8);
+                    this.pause(15);
                 }
                 case FIND_ORDER -> {
                     if (!this.isHandled(c)) {
@@ -314,7 +304,8 @@ public final class OrderHelperClient implements ClientModInitializer {
 
         void sendOrder(Minecraft c) {
             if (c.player == null || c.player.connection == null) return;
-            String cmd = (CFG.playerMode && !CFG.player.isBlank()) ? "order " + CFG.player.trim() : "order";
+            String arg = (CFG.playerMode && !CFG.player.isBlank()) ? CFG.player.trim() : CFG.searchTerm.trim();
+            String cmd = arg.isEmpty() ? "order" : "order " + arg;
             c.player.connection.sendCommand(cmd);
         }
 
