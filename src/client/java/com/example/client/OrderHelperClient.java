@@ -271,7 +271,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                         return;
                     }
                     this.rightClickCrosshair(c);
-                    this.pause(12);
+                    this.pause(22);
                 }
                 case SPAWNER_DROP -> {
                     if (!this.isHandled(c) || !this.isSpawnerGui(c, menu)) {
@@ -286,7 +286,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.pause(15);
                         return;
                     }
-                    int drop = this.findByText(c, menu, "ganze seite droppen", "ganze seite");
+                    int drop = this.findByText(c, menu, "ganze seite droppen", "ganze seite", "seite droppen", "drop");
                     if (drop >= 0) {
                         this.click(c, menu, drop);
                         this.spawnerDroppedPages++;
@@ -363,10 +363,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             if (c.player == null || c.gameMode == null) return;
             if (c.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
                 c.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, hit);
-            } else {
-                c.gameMode.useItem(c.player, InteractionHand.MAIN_HAND);
             }
-            if (c.options != null) c.options.keyUse.setDown(true);
         }
 
         void sendOrder(Minecraft c) {
@@ -437,13 +434,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         }
 
         boolean isSpawnerGui(Minecraft c, AbstractContainerMenu menu) {
-            for (Slot s : menu.slots) {
-                if (s.container != c.player.getInventory() && !s.getItem().isEmpty()) {
-                    String text = plain(s.getItem());
-                    if ((text.contains("spawner") && text.contains("seite ")) || text.contains("ganze seite droppen")) return true;
-                }
-            }
-            return false;
+            return this.isHandled(c) && menu.slots.size() > 36;
         }
 
         boolean spawnerHasArrows(Minecraft c, AbstractContainerMenu menu) {
