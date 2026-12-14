@@ -1,14 +1,20 @@
 package com.example.client;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.mojang.blaze3d.platform.InputConstants;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -23,16 +29,22 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 public final class OrderHelperClient implements ClientModInitializer {
-    static final Config CFG = new Config();
+    static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    static final Path CFG_PATH = FabricLoader.getInstance().getConfigDir().resolve("orderhelper.json");
+    static Config CFG = new Config();
     static final Bot BOT = new Bot();
     private KeyMapping menuKey;
     private KeyMapping toggleKey;
+    private boolean prevP = false;
+    private boolean prevU = false;
 
     @Override
     public void onInitializeClient() {
+        loadConfig();
         this.menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
             "key.orderhelper.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC
         ));
@@ -40,24 +52,58 @@ public final class OrderHelperClient implements ClientModInitializer {
             "key.orderhelper.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_P, KeyMapping.Category.MISC
         ));
 
-        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            ScreenKeyboardEvents.afterKeyPress(screen).register((scr, input) -> {
-                if (this.toggleKey.matches(input) && BOT.running) {
-                    BOT.toggle(client);
-                    if (client.player != null) client.player.closeContainer();
-                }
-            });
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (!overlay) BOT.onChat(Minecraft.getInstance(), message.getString());
+        });
+        ClientReceiveMessageEvents.CHAT.register((message, signedMessage, sender, params, receptionTimestamp) -> {
+            BOT.onChat(Minecraft.getInstance(), message.getString());
+        });
+
+        HudRenderCallback.EVENT.register((graphics, tickCounter) -> {
+            BOT.renderHud(Minecraft.getInstance(), graphics);
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (this.menuKey.consumeClick()) {
                 client.setScreen(new ConfigScreen(client.screen));
             }
-            while (this.toggleKey.consumeClick()) {
-                BOT.toggle(client);
+            while (this.toggleKey.consumeClick()) {}
+
+            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen)) {
+                boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
+                boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
+                if (downP && !this.prevP) {
+                    if (BOT.alarmTicks > 0) {
+                        BOT.alarmTicks = 0;
+                    } else {
+                        BOT.toggle(client, true);
+                    }
+                }
+                if (downU && !this.prevU) {
+                    if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
+                    if (BOT.running) BOT.toggle(client, true);
+                }
+                this.prevP = downP;
+                this.prevU = downU;
             }
             BOT.tick(client);
         });
+    }
+
+    static void loadConfig() {
+        try {
+            if (Files.exists(CFG_PATH)) {
+                Config loaded = GSON.fromJson(Files.readString(CFG_PATH), Config.class);
+                if (loaded != null) CFG = loaded;
+            }
+        } catch (Exception ignored) {}
+    }
+
+    static void saveConfig() {
+        try {
+            Files.createDirectories(CFG_PATH.getParent());
+            Files.writeString(CFG_PATH, GSON.toJson(CFG));
+        } catch (Exception ignored) {}
     }
 
     static String plain(ItemStack stack) {
@@ -74,6 +120,7 @@ public final class OrderHelperClient implements ClientModInitializer {
     static final class Config {
         boolean spawnerMode = true;
         boolean playerMode = false;
+        boolean emergencyStop = true;
         String player = "";
         String searchTerm = "bone";
         String itemId = "minecraft:bone";
@@ -85,7 +132,6 @@ public final class OrderHelperClient implements ClientModInitializer {
         IDLE, OPEN_ORDER, FIND_ORDER, DELIVERY, CONFIRM, WAIT_RESULT,
         SPAWNER_OPEN, SPAWNER_DROP, SPAWNER_COLLECT, SPAWNER_SELL, SPAWNER_WAIT
     }
-
     static final class Bot {
         boolean running = false;
         State state = State.IDLE;
@@ -95,18 +141,58 @@ public final class OrderHelperClient implements ClientModInitializer {
         int spawnerDroppedPages = 0;
         int collectTicks = 0;
         boolean spawnerSold = false;
+        Vec3 startPos = null;
+        int alarmTicks = 0;
+        String alarmReason = "";
+        long sessionStartMs = 0L;
+        int totalPagesDropped = 0;
+        int remainingSpawnerPages = -1;
+        int deliveredItems = 0;
+        int lastInvCount = 0;
 
-        void toggle(Minecraft c) {
+        void toggle(Minecraft c, boolean closeGui) {
             this.running = !this.running;
             if (this.running) {
+                this.alarmTicks = 0;
                 this.spawnerDroppedPages = 0;
                 this.collectTicks = 0;
+                this.sessionStartMs = System.currentTimeMillis();
+                this.totalPagesDropped = 0;
+                this.remainingSpawnerPages = -1;
+                this.deliveredItems = 0;
+                this.lastInvCount = this.countTarget(c);
+                if (c.player != null) {
+                    this.startPos = c.player.position();
+                }
                 this.state = CFG.spawnerMode ? State.SPAWNER_OPEN : State.OPEN_ORDER;
                 this.wait = 1;
                 this.msg(c, "§aOrderHelper aktiviert!");
             } else {
                 this.state = State.IDLE;
+                if (closeGui && c.player != null) {
+                    c.player.closeContainer();
+                }
                 this.msg(c, "§cOrderHelper gestoppt");
+            }
+        }
+
+        void triggerAlarm(Minecraft c, String reason) {
+            if (!this.running) return;
+            this.running = false;
+            this.state = State.IDLE;
+            this.alarmTicks = 1200;
+            this.alarmReason = reason;
+            if (c.player != null) {
+                c.player.closeContainer();
+            }
+        }
+
+        void onChat(Minecraft c, String raw) {
+            if (!this.running || !CFG.emergencyStop || c.player == null) return;
+            String self = c.player.getName().getString().toLowerCase(Locale.ROOT);
+            String lower = raw.toLowerCase(Locale.ROOT);
+            if (!self.isEmpty() && lower.contains(self)) {
+                this.triggerAlarm(c, "CHAT-TAG ERKANNT!");
             }
         }
 
@@ -115,8 +201,20 @@ public final class OrderHelperClient implements ClientModInitializer {
                 c.player.displayClientMessage(Component.literal(text), true);
             }
         }
+
         void tick(Minecraft c) {
+            if (this.alarmTicks > 0) {
+                this.alarmTicks--;
+            }
             if (!this.running || c.player == null || c.gameMode == null) return;
+
+            if (CFG.emergencyStop && this.startPos != null) {
+                if (c.player.position().distanceToSqr(this.startPos) > 6.25) {
+                    this.triggerAlarm(c, "TELEPORT / BEWEGUNG!");
+                    return;
+                }
+            }
+
             if (this.wait-- > 0) return;
 
             if (!CFG.spawnerMode && !this.hasTarget(c)) {
@@ -164,6 +262,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                     int all = this.findByText(c, menu, "ganzes inventar liefern", "alles liefern");
                     if (all >= 0) {
+                        this.lastInvCount = this.countTarget(c);
                         this.click(c, menu, all);
                         this.state = State.CONFIRM;
                         this.pause();
@@ -188,6 +287,11 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                 }
                 case WAIT_RESULT -> {
+                    int nowCount = this.countTarget(c);
+                    if (nowCount < this.lastInvCount) {
+                        this.deliveredItems += (this.lastInvCount - nowCount);
+                        this.lastInvCount = nowCount;
+                    }
                     if (!this.hasTarget(c)) {
                         if (CFG.spawnerMode) {
                             c.player.closeContainer();
@@ -213,6 +317,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 }
                 case SPAWNER_OPEN -> {
                     if (this.isHandled(c) && this.isSpawnerGui(c, menu)) {
+                        this.updateSpawnerPageCount(c, menu);
                         this.state = this.spawnerHasArrows(c, menu) ? State.SPAWNER_SELL : State.SPAWNER_DROP;
                         this.pause();
                         return;
@@ -226,6 +331,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.pause(8);
                         return;
                     }
+                    this.updateSpawnerPageCount(c, menu);
                     if (this.spawnerHasArrows(c, menu)) {
                         this.state = State.SPAWNER_SELL;
                         this.pause();
@@ -242,6 +348,8 @@ public final class OrderHelperClient implements ClientModInitializer {
                     if (drop >= 0) {
                         this.click(c, menu, drop);
                         this.spawnerDroppedPages++;
+                        this.totalPagesDropped++;
+                        if (this.remainingSpawnerPages > 0) this.remainingSpawnerPages--;
                         this.pause();
                     } else {
                         c.player.closeContainer();
@@ -331,14 +439,21 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
         }
 
-        boolean hasTarget(Minecraft c) {
+        int countTarget(Minecraft c) {
             Identifier id = Identifier.tryParse(CFG.itemId);
-            if (id == null || c.player == null) return false;
+            if (id == null || c.player == null) return 0;
+            int total = 0;
             for (int i = 0; i < c.player.getInventory().getContainerSize(); i++) {
                 ItemStack s = c.player.getInventory().getItem(i);
-                if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).equals(id)) return true;
+                if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).equals(id)) {
+                    total += s.getCount();
+                }
             }
-            return false;
+            return total;
+        }
+
+        boolean hasTarget(Minecraft c) {
+            return this.countTarget(c) > 0;
         }
 
         int findByText(Minecraft c, AbstractContainerMenu menu, String... needles) {
@@ -356,6 +471,27 @@ public final class OrderHelperClient implements ClientModInitializer {
 
         boolean isSpawnerGui(Minecraft c, AbstractContainerMenu menu) {
             return this.isHandled(c) && menu.slots.size() > 36;
+        }
+
+        void updateSpawnerPageCount(Minecraft c, AbstractContainerMenu menu) {
+            for (Slot s : menu.slots) {
+                if (s.container == c.player.getInventory() || s.getItem().isEmpty()) continue;
+                String x = plain(s.getItem());
+                int idx = x.indexOf("seite ");
+                if (idx >= 0) {
+                    String sub = x.substring(idx + 6).trim();
+                    int slash = sub.indexOf('/');
+                    if (slash > 0) {
+                        try {
+                            String right = sub.substring(slash + 1).replaceAll("[^0-9].*$", "");
+                            if (!right.isEmpty()) {
+                                this.remainingSpawnerPages = Integer.parseInt(right);
+                                return;
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
         }
 
         boolean spawnerHasArrows(Minecraft c, AbstractContainerMenu menu) {
@@ -410,5 +546,47 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             return best;
         }
+        void renderHud(Minecraft c, GuiGraphics g) {
+            if (c.font == null) return;
+            int w = g.guiWidth();
+            int h = g.guiHeight();
+
+            if (this.alarmTicks > 0) {
+                boolean isRed = ((this.alarmTicks / 4) % 2) == 0;
+                int bg = isRed ? 0x66FF0000 : 0x660044FF;
+                int bar = isRed ? 0xDD0044FF : 0xDDFF0000;
+                g.fill(0, 0, w, h, bg);
+
+                double angle = (1200 - this.alarmTicks) * 0.25;
+                int cx = w / 2;
+                int cy = h / 2;
+                int rx = (int) (Math.cos(angle) * (w * 0.35));
+                int ry = (int) (Math.sin(angle) * (h * 0.35));
+                g.fill(cx + rx - 45, cy + ry - 12, cx + rx + 45, cy + ry + 12, bar);
+                g.fill(cx - rx - 45, cy - ry - 12, cx - rx + 45, cy - ry + 12, bar);
+
+                int sec = (this.alarmTicks + 19) / 20;
+                g.drawCenteredString(c.font, "§l" + this.alarmReason, cx, cy - 12, 0xFFFFFF);
+                g.drawCenteredString(c.font, "§eNot-Aus aktiv (" + sec + "s) - Drücke P oder U zum Beenden", cx, cy + 4, 0xFFFF55);
+            }
+
+            if (!this.running) return;
+            long elapsedSec = Math.max(1L, (System.currentTimeMillis() - this.sessionStartMs) / 1000L);
+            String eta = "berechne...";
+            if (this.remainingSpawnerPages >= 0 && this.totalPagesDropped > 0) {
+                double secPerPage = (double) elapsedSec / this.totalPagesDropped;
+                long remSec = Math.round(this.remainingSpawnerPages * secPerPage);
+                eta = "~" + (remSec / 60) + "m " + (remSec % 60) + "s (" + this.remainingSpawnerPages + " Seiten)";
+            } else if (this.remainingSpawnerPages >= 0) {
+                eta = this.remainingSpawnerPages + " Seiten übrig";
+            }
+
+            g.fill(6, 6, 210, 56, 0x88000000);
+            g.drawString(c.font, "§a§lOrderHelper: AN", 10, 10, 0xFFFFFF);
+            g.drawString(c.font, "§7Status: §f" + this.state.name() + " (" + this.spawnerDroppedPages + "/" + CFG.spawnerPages + ")", 10, 22, 0xFFFFFF);
+            g.drawString(c.font, "§7Restzeit: §e" + eta, 10, 34, 0xFFFFFF);
+            g.drawString(c.font, "§7Abgegeben: §b" + this.deliveredItems + " Items §8(" + (elapsedSec / 60) + "m)", 10, 46, 0xFFFFFF);
+        }
     }
 }
+
