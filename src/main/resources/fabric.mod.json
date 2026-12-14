@@ -16,7 +16,7 @@
 	},
 	"mixins": [
 		{
-			"config": "template-mod.client.mixins.json",
+			"config": "orderhelper.client.mixins.json",
 			"environment": "client"
 		}
 	],
