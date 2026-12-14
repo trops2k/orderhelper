@@ -461,7 +461,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 return;
             }
             if (c.player != null && c.gameMode != null) {
-                Vec3 hitVec = Vec3.atUpCenterOf(this.spawnerPos);
+                Vec3 hitVec = Vec3.atCenterOf(this.spawnerPos).add(0.0, 0.5, 0.0);
                 BlockHitResult hit = new BlockHitResult(hitVec, Direction.UP, this.spawnerPos, false);
                 c.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, hit);
                 c.player.swing(InteractionHand.MAIN_HAND);
