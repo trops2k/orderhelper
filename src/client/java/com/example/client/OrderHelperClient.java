@@ -526,26 +526,40 @@ public final class OrderHelperClient implements ClientModInitializer {
 
         double parsePrice(String x) {
             double best = 0.0;
-            String cleaned = x.replace(",", "");
-            int idx = cleaned.indexOf('$');
-            while (idx >= 0) {
-                int start = idx + 1;
-                while (start < cleaned.length() && cleaned.charAt(start) == ' ') start++;
-                int end = start;
-                boolean dot = false;
-                while (end < cleaned.length()) {
-                    char ch = cleaned.charAt(end);
-                    if (Character.isDigit(ch)) end++;
-                    else if (ch == '.' && !dot) { dot = true; end++; }
-                    else break;
+            for (String line : x.split("\n")) {
+                if (line.contains("menge") || line.contains("anzahl") || line.contains("übrig") || line.contains("fortschritt")) continue;
+                if (!line.contains("$") && !line.contains("€") && !line.contains("preis") && !line.contains("pro") && !line.contains("geld")) continue;
+                String cleaned = line.replace(".", "").replace(",", ".");
+                int i = 0;
+                while (i < cleaned.length()) {
+                    if (Character.isDigit(cleaned.charAt(i))) {
+                        int start = i;
+                        boolean dot = false;
+                        while (i < cleaned.length()) {
+                            char ch = cleaned.charAt(i);
+                            if (Character.isDigit(ch)) i++;
+                            else if (ch == '.' && !dot) { dot = true; i++; }
+                            else break;
+                        }
+                        try {
+                            double val = Double.parseDouble(cleaned.substring(start, i));
+                            while (i < cleaned.length() && cleaned.charAt(i) == ' ') i++;
+                            if (i < cleaned.length()) {
+                                char suf = cleaned.charAt(i);
+                                if (suf == 'k') val *= 1_000.0;
+                                else if (suf == 'm') val *= 1_000_000.0;
+                                else if (suf == 'b') val *= 1_000_000_000.0;
+                            }
+                            best = Math.max(best, val);
+                        } catch (Exception ignored) {}
+                    } else {
+                        i++;
+                    }
                 }
-                if (end > start) {
-                    try { best = Math.max(best, Double.parseDouble(cleaned.substring(start, end))); } catch (Exception ignored) {}
-                }
-                idx = cleaned.indexOf('$', idx + 1);
             }
             return best;
         }
+
         void renderHud(Minecraft c, GuiGraphics g) {
             if (c.font == null) return;
             int w = g.guiWidth();
