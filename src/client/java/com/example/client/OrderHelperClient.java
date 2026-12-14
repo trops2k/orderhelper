@@ -524,7 +524,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                     else break;
                 }
                 if (end > start) {
-                if (end > start) {
                     try { best = Math.max(best, Double.parseDouble(cleaned.substring(start, end))); } catch (Exception ignored) {}
                 }
                 idx = cleaned.indexOf('$', idx + 1);
