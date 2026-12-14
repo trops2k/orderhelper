@@ -5,6 +5,8 @@ import java.util.Locale;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -37,6 +39,15 @@ public final class OrderHelperClient implements ClientModInitializer {
         this.toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
             "key.orderhelper.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_P, KeyMapping.Category.MISC
         ));
+
+        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+            ScreenKeyboardEvents.afterKeyPress(screen).register((scr, input) -> {
+                if (this.toggleKey.matches(input) && BOT.running) {
+                    BOT.toggle(client);
+                    if (client.player != null) client.player.closeContainer();
+                }
+            });
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (this.menuKey.consumeClick()) {
@@ -213,6 +224,11 @@ public final class OrderHelperClient implements ClientModInitializer {
                     if (!this.isHandled(c) || !this.isSpawnerGui(c, menu)) {
                         this.state = State.SPAWNER_OPEN;
                         this.pause(8);
+                        return;
+                    }
+                    if (this.spawnerHasArrows(c, menu)) {
+                        this.state = State.SPAWNER_SELL;
+                        this.pause();
                         return;
                     }
                     if (this.spawnerDroppedPages >= CFG.spawnerPages) {
