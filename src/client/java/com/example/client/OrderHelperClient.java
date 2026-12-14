@@ -10,8 +10,6 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -23,10 +21,8 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 public final class OrderHelperClient implements ClientModInitializer {
@@ -72,13 +68,13 @@ public final class OrderHelperClient implements ClientModInitializer {
         String player = "";
         String searchTerm = "bone";
         String itemId = "minecraft:bone";
-        int spawnerPages = 5;
-        int delayTicks = 7;
+        int spawnerPages = 15;
+        int delayTicks = 6;
     }
 
     enum State {
         IDLE, OPEN_ORDER, OPEN_SEARCH, ENTER_SEARCH, FIND_ITEM, FIND_ORDER,
-        DELIVERY, CONFIRM, WAIT_RESULT, SPAWNER_CHECK, SPAWNER_DROP,
+        DELIVERY, CONFIRM, WAIT_RESULT, SPAWNER_OPEN, SPAWNER_DROP,
         SPAWNER_COLLECT, SPAWNER_SELL, SPAWNER_WAIT
     }
 
@@ -91,16 +87,14 @@ public final class OrderHelperClient implements ClientModInitializer {
         int spawnerDroppedPages = 0;
         int collectTicks = 0;
         boolean spawnerSold = false;
-        BlockPos spawnerPos = null;
 
         void toggle(Minecraft c) {
             this.running = !this.running;
+            if (c.options != null) c.options.keyUse.setDown(false);
             if (this.running) {
-                this.spawnerPos = null;
                 this.spawnerDroppedPages = 0;
                 this.collectTicks = 0;
-                if (CFG.spawnerMode) this.detectSpawner(c);
-                this.state = CFG.spawnerMode ? State.SPAWNER_CHECK : State.OPEN_ORDER;
+                this.state = CFG.spawnerMode ? State.SPAWNER_OPEN : State.OPEN_ORDER;
                 this.wait = 1;
                 this.msg(c, "§aOrderHelper aktiviert!");
             } else {
@@ -110,37 +104,13 @@ public final class OrderHelperClient implements ClientModInitializer {
         }
 
         void msg(Minecraft c, String text) {
-            if (c.player != null) c.player.displayClientMessage(Component.literal(text), true);
-        }
-
-        void detectSpawner(Minecraft c) {
-            if (this.spawnerPos != null || c.player == null || c.level == null) return;
-            if (c.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-                if (c.level.getBlockState(hit.getBlockPos()).is(Blocks.SPAWNER)) {
-                    this.spawnerPos = hit.getBlockPos();
-                    this.msg(c, "§aSpawner erkannt (Fadenkreuz)");
-                    return;
-                }
-            }
-            BlockPos center = c.player.blockPosition();
-            BlockPos closest = null;
-            double bestDist = Double.MAX_VALUE;
-            for (BlockPos pos : BlockPos.betweenClosed(center.offset(-4, -3, -4), center.offset(4, 3, 4))) {
-                if (c.level.getBlockState(pos).is(Blocks.SPAWNER)) {
-                    double d = pos.distSqr(center);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        closest = pos.immutable();
-                    }
-                }
-            }
-            if (closest != null) {
-                this.spawnerPos = closest;
-                this.msg(c, "§aSpawner in der Nähe erkannt!");
+            if (c.player != null) {
+                c.player.displayClientMessage(Component.literal(text), true);
             }
         }
         void tick(Minecraft c) {
             if (!this.running || c.player == null || c.gameMode == null) return;
+            if (c.options != null) c.options.keyUse.setDown(false);
             if (this.wait-- > 0) return;
 
             if (!CFG.spawnerMode && !this.hasTarget(c)) {
@@ -177,8 +147,8 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.state = State.ENTER_SEARCH;
                         this.pause(6);
                     } else {
-                        this.sendOrder(c);
-                        this.pause(18);
+                        this.state = State.FIND_ITEM;
+                        this.pause();
                     }
                 }
                 case ENTER_SEARCH -> {
@@ -200,24 +170,24 @@ public final class OrderHelperClient implements ClientModInitializer {
                         sign.onClose();
                         this.state = State.FIND_ITEM;
                         this.pause(14);
+                    } else if (this.isHandled(c)) {
+                        this.state = State.FIND_ITEM;
+                        this.pause();
                     } else {
                         this.pause(2);
                     }
                 }
                 case FIND_ITEM -> {
                     if (!this.isHandled(c)) {
-                        this.pause(2);
+                        this.pause(4);
                         return;
                     }
                     int slot = this.findTargetItemSlot(c, menu);
                     if (slot >= 0) {
                         this.click(c, menu, slot);
-                        this.state = State.FIND_ORDER;
-                        this.pause();
-                    } else {
-                        this.state = State.OPEN_ORDER;
-                        this.pause();
                     }
+                    this.state = State.FIND_ORDER;
+                    this.pause();
                 }
                 case FIND_ORDER -> {
                     if (!this.isHandled(c)) {
@@ -230,13 +200,13 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.state = State.DELIVERY;
                         this.pause();
                     } else {
-                        int next = this.findByText(c, menu, "nächste seite", "naechste seite");
+                        int next = this.findByText(c, menu, "nächste seite", "naechste seite", "next page");
                         if (next >= 0) {
                             this.click(c, menu, next);
                             this.pause(10);
                         } else {
                             this.state = State.OPEN_ORDER;
-                            this.pause();
+                            this.pause(15);
                         }
                     }
                 }
@@ -245,7 +215,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.pause(10);
                         return;
                     }
-                    int all = this.findByText(c, menu, "ganzes inventar liefern");
+                    int all = this.findByText(c, menu, "ganzes inventar liefern", "alles liefern");
                     if (all >= 0) {
                         this.click(c, menu, all);
                         this.state = State.CONFIRM;
@@ -282,8 +252,8 @@ public final class OrderHelperClient implements ClientModInitializer {
                                 return;
                             }
                             this.spawnerDroppedPages = 0;
-                            this.state = State.SPAWNER_CHECK;
-                            this.pause(20);
+                            this.state = State.SPAWNER_OPEN;
+                            this.pause(15);
                         }
                         return;
                     }
@@ -294,59 +264,58 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                     this.pause();
                 }
-                case SPAWNER_CHECK -> {
-                    if (!this.isHandled(c) || !this.isSpawnerGui(c, menu)) {
-                        this.openSpawner(c);
-                        this.pause(12);
+                case SPAWNER_OPEN -> {
+                    if (this.isHandled(c) && this.isSpawnerGui(c, menu)) {
+                        this.state = this.spawnerHasArrows(c, menu) ? State.SPAWNER_SELL : State.SPAWNER_DROP;
+                        this.pause();
                         return;
                     }
-                    if (this.spawnerHasArrows(c, menu)) {
-                        this.state = State.SPAWNER_SELL;
-                        this.pause();
+                    this.rightClickCrosshair(c);
+                    this.pause(12);
+                }
+                case SPAWNER_DROP -> {
+                    if (!this.isHandled(c) || !this.isSpawnerGui(c, menu)) {
+                        this.state = State.SPAWNER_OPEN;
+                        this.pause(8);
                         return;
                     }
                     if (this.spawnerDroppedPages >= CFG.spawnerPages || this.isInventoryAlmostFull(c)) {
                         c.player.closeContainer();
-                        this.state = State.OPEN_ORDER;
-                        this.pause(8);
-                        return;
-                    }
-                    this.state = State.SPAWNER_DROP;
-                    this.pause();
-                }
-                case SPAWNER_DROP -> {
-                    if (!this.isHandled(c) || !this.isSpawnerGui(c, menu)) {
-                        this.state = State.SPAWNER_CHECK;
-                        this.pause(10);
+                        this.collectTicks = 0;
+                        this.state = State.SPAWNER_COLLECT;
+                        this.pause(15);
                         return;
                     }
                     int drop = this.findByText(c, menu, "ganze seite droppen", "ganze seite");
                     if (drop >= 0) {
                         this.click(c, menu, drop);
                         this.spawnerDroppedPages++;
-                        this.collectTicks = 0;
-                        c.player.closeContainer();
-                        this.state = State.SPAWNER_COLLECT;
-                        this.pause(20);
+                        this.pause();
                     } else {
-                        this.state = State.SPAWNER_CHECK;
-                        this.pause(10);
+                        c.player.closeContainer();
+                        this.collectTicks = 0;
+                        this.state = State.SPAWNER_COLLECT;
+                        this.pause(15);
                     }
                 }
                 case SPAWNER_COLLECT -> {
                     this.collectTicks++;
-                    if (this.hasTarget(c) || this.collectTicks >= 4) {
-                        if (this.spawnerSold) {
-                            this.state = State.OPEN_ORDER;
-                        } else if (this.spawnerDroppedPages >= CFG.spawnerPages || this.isInventoryAlmostFull(c)) {
+                    if (this.hasTarget(c) && this.collectTicks >= 3) {
+                        this.state = State.OPEN_ORDER;
+                        this.pause();
+                        return;
+                    }
+                    if (this.collectTicks >= 12) {
+                        if (this.hasTarget(c)) {
                             this.state = State.OPEN_ORDER;
                         } else {
-                            this.state = State.SPAWNER_CHECK;
+                            this.spawnerDroppedPages = 0;
+                            this.state = State.SPAWNER_OPEN;
                         }
                         this.pause();
                         return;
                     }
-                    this.pause(10);
+                    this.pause(8);
                 }
                 case SPAWNER_SELL -> {
                     if (!this.isHandled(c)) {
@@ -369,7 +338,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.click(c, menu, sell);
                         this.pause(10);
                     } else {
-                        this.state = State.SPAWNER_CHECK;
+                        this.state = State.SPAWNER_OPEN;
                         this.pause(10);
                     }
                 }
@@ -378,7 +347,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                         this.spawnerWaitTicks--;
                         this.pause(0);
                     } else {
-                        this.state = State.SPAWNER_CHECK;
+                        this.state = State.SPAWNER_OPEN;
                         this.pause();
                     }
                 }
@@ -389,6 +358,16 @@ public final class OrderHelperClient implements ClientModInitializer {
         void pause() { this.wait = Math.max(3, CFG.delayTicks); }
         void pause(int ticks) { this.wait = ticks; }
         boolean isHandled(Minecraft c) { return c.screen instanceof AbstractContainerScreen<?>; }
+
+        void rightClickCrosshair(Minecraft c) {
+            if (c.player == null || c.gameMode == null) return;
+            if (c.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+                c.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, hit);
+            } else {
+                c.gameMode.useItem(c.player, InteractionHand.MAIN_HAND);
+            }
+            if (c.options != null) c.options.keyUse.setDown(true);
+        }
 
         void sendOrder(Minecraft c) {
             if (c.player == null || c.player.connection == null) return;
@@ -425,7 +404,10 @@ public final class OrderHelperClient implements ClientModInitializer {
             for (Slot s : menu.slots) {
                 if (s.container == c.player.getInventory()) continue;
                 ItemStack st = s.getItem();
-                if (!st.isEmpty() && st.is(Items.OAK_SIGN) && plain(st).contains("suche")) return s.index;
+                if (!st.isEmpty()) {
+                    String x = plain(st);
+                    if (x.contains("suche") || x.contains("search")) return s.index;
+                }
             }
             return -1;
         }
@@ -452,20 +434,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                 }
             }
             return -1;
-        }
-
-        void openSpawner(Minecraft c) {
-            this.detectSpawner(c);
-            if (this.spawnerPos == null) {
-                this.msg(c, "§cKein Spawner gefunden! Schau einen an.");
-                return;
-            }
-            if (c.player != null && c.gameMode != null) {
-                Vec3 hitVec = Vec3.atCenterOf(this.spawnerPos).add(0.0, 0.5, 0.0);
-                BlockHitResult hit = new BlockHitResult(hitVec, Direction.UP, this.spawnerPos, false);
-                c.gameMode.useItemOn(c.player, InteractionHand.MAIN_HAND, hit);
-                c.player.swing(InteractionHand.MAIN_HAND);
-            }
         }
 
         boolean isSpawnerGui(Minecraft c, AbstractContainerMenu menu) {
