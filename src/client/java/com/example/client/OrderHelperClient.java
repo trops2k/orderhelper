@@ -580,8 +580,8 @@ public final class OrderHelperClient implements ClientModInitializer {
                 g.fill(cx - rx - 45, cy - ry - 12, cx - rx + 45, cy - ry + 12, bar);
 
                 int sec = (this.alarmTicks + 19) / 20;
-                g.drawCenteredString(c.font, "§l" + this.alarmReason, cx, cy - 12, 0xFFFFFF);
-                g.drawCenteredString(c.font, "§eNot-Aus aktiv (" + sec + "s) - Drücke P oder U zum Beenden", cx, cy + 4, 0xFFFF55);
+                g.drawCenteredString(c.font, "§l" + this.alarmReason, cx, cy - 12, 0xFFFFFFFF);
+                g.drawCenteredString(c.font, "§eNot-Aus aktiv (" + sec + "s) - Drücke P oder U zum Beenden", cx, cy + 4, 0xFFFFFF55);
             }
 
             if (!this.running) return;
@@ -595,11 +595,14 @@ public final class OrderHelperClient implements ClientModInitializer {
                 eta = this.remainingSpawnerPages + " Seiten übrig";
             }
 
-            g.fill(6, 6, 210, 56, 0x88000000);
-            g.drawString(c.font, "§a§lOrderHelper: AN", 10, 10, 0xFFFFFF);
-            g.drawString(c.font, "§7Status: §f" + this.state.name() + " (" + this.spawnerDroppedPages + "/" + CFG.spawnerPages + ")", 10, 22, 0xFFFFFF);
-            g.drawString(c.font, "§7Restzeit: §e" + eta, 10, 34, 0xFFFFFF);
-            g.drawString(c.font, "§7Abgegeben: §b" + this.deliveredItems + " Items §8(" + (elapsedSec / 60) + "m)", 10, 46, 0xFFFFFF);
+            int boxW = 205;
+            int x1 = w - boxW - 6;
+            int x2 = w - 6;
+            g.fill(x1, 6, x2, 56, 0x99000000);
+            g.drawString(c.font, "§a§lOrderHelper: AN", x1 + 5, 10, 0xFFFFFFFF);
+            g.drawString(c.font, "§7Status: §f" + this.state.name() + " (" + this.spawnerDroppedPages + "/" + CFG.spawnerPages + ")", x1 + 5, 22, 0xFFFFFFFF);
+            g.drawString(c.font, "§7Restzeit: §e" + eta, x1 + 5, 34, 0xFFFFFFFF);
+            g.drawString(c.font, "§7Abgegeben: §b" + this.deliveredItems + " Items §8(" + (elapsedSec / 60) + "m)", x1 + 5, 46, 0xFFFFFFFF);
         }
     }
 }
