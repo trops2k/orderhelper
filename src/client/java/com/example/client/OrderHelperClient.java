@@ -5,6 +5,12 @@ import com.google.gson.GsonBuilder;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -12,7 +18,6 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -36,7 +41,9 @@ import org.lwjgl.glfw.GLFW;
 
 public final class OrderHelperClient implements ClientModInitializer {
     static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    static final Path CFG_PATH = FabricLoader.getInstance().getConfigDir().resolve("orderhelper.json");
+    static final Path FOLDER_PATH = resolveDesktopFolder();
+    static final Path CFG_PATH = FOLDER_PATH.resolve("config.json");
+    static final Path REPORT_PATH = FOLDER_PATH.resolve("Tagesabrechnung.txt");
     static Config CFG = new Config();
     static final Bot BOT = new Bot();
     private KeyMapping menuKey;
@@ -44,9 +51,21 @@ public final class OrderHelperClient implements ClientModInitializer {
     private boolean prevP = false;
     private boolean prevU = false;
 
+    static String pendingPayPlayer = null;
+    static long pendingPayAmount = 0L;
+    static int pendingPayTimer = 0;
+
+    static Path resolveDesktopFolder() {
+        Path home = Paths.get(System.getProperty("user.home"));
+        Path oneDriveDesktop = home.resolve("OneDrive").resolve("Desktop");
+        Path desktop = Files.isDirectory(oneDriveDesktop) ? oneDriveDesktop : home.resolve("Desktop");
+        return desktop.resolve("OrderHelper_Payouts");
+    }
+
     @Override
     public void onInitializeClient() {
         loadConfig();
+        check24hReset();
         this.menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
             "key.orderhelper.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC
         ));
@@ -71,15 +90,22 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             while (this.toggleKey.consumeClick()) {}
 
-            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof ChatScreen)) {
+            if (pendingPayPlayer != null && client.player != null && client.player.connection != null) {
+                if (pendingPayTimer == 12) {
+                    client.player.connection.sendCommand("pay " + pendingPayPlayer + " " + pendingPayAmount);
+                } else if (pendingPayTimer <= 0) {
+                    client.player.connection.sendCommand("pay " + pendingPayPlayer + " " + pendingPayAmount + " confirm");
+                    pendingPayPlayer = null;
+                }
+                pendingPayTimer--;
+            }
+
+            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof ChatScreen)) {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
                 boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
                 if (downP && !this.prevP) {
-                    if (BOT.alarmTicks > 0) {
-                        BOT.alarmTicks = 0;
-                    } else if (BOT.running || client.screen == null) {
-                        BOT.toggle(client, true);
-                    }
+                    if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
+                    else if (BOT.running || client.screen == null) BOT.toggle(client, true);
                 }
                 if (downU && !this.prevU) {
                     if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
@@ -88,24 +114,95 @@ public final class OrderHelperClient implements ClientModInitializer {
                 this.prevP = downP;
                 this.prevU = downU;
             }
+            check24hReset();
             BOT.tick(client);
         });
     }
-
     static void loadConfig() {
         try {
             if (Files.exists(CFG_PATH)) {
                 Config loaded = GSON.fromJson(Files.readString(CFG_PATH), Config.class);
-                if (loaded != null) CFG = loaded;
+                if (loaded != null) {
+                    if (loaded.partners == null) loaded.partners = new ArrayList<>();
+                    if (loaded.dayStartMs <= 0L) loaded.dayStartMs = System.currentTimeMillis();
+                    if (loaded.totalNetworkSpawners <= 0) loaded.totalNetworkSpawners = 356;
+                    CFG = loaded;
+                }
+            } else {
+                CFG.dayStartMs = System.currentTimeMillis();
+                saveConfig();
             }
         } catch (Exception ignored) {}
     }
 
     static void saveConfig() {
         try {
-            Files.createDirectories(CFG_PATH.getParent());
+            Files.createDirectories(FOLDER_PATH);
             Files.writeString(CFG_PATH, GSON.toJson(CFG));
         } catch (Exception ignored) {}
+    }
+
+    static int getPartnerSpawnerSum() {
+        int sum = 0;
+        for (Partner p : CFG.partners) sum += Math.max(0, p.spawners);
+        return sum;
+    }
+
+    static int getEffectiveTotalSpawners() {
+        return Math.max(CFG.totalNetworkSpawners, Math.max(1, getPartnerSpawnerSum()));
+    }
+
+    static void queueAutoPay(String player, long amount) {
+        pendingPayPlayer = player;
+        pendingPayAmount = amount;
+        pendingPayTimer = 12;
+    }
+
+    static void check24hReset() {
+        if (CFG.dayStartMs <= 0L) {
+            CFG.dayStartMs = System.currentTimeMillis();
+            saveConfig();
+            return;
+        }
+        if (System.currentTimeMillis() - CFG.dayStartMs >= 86_400_000L) {
+            exportAndResetDaily("Automatische 24h-Abrechnung");
+        }
+    }
+
+    static void exportAndResetDaily(String reason) {
+        try {
+            Files.createDirectories(FOLDER_PATH);
+            String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"));
+            int totalSp = getEffectiveTotalSpawners();
+            double dayMoney = CFG.dailyEarned;
+            StringBuilder sb = new StringBuilder();
+            sb.append("====================================================").append(System.lineSeparator());
+            sb.append("[").append(time).append("] ").append(reason).append(System.lineSeparator());
+            sb.append(String.format(Locale.GERMANY, "Gesamt-Einnahmen (24h): $%,.2f | Gelieferte Items: %,d | Gesamt-Spawner: %,d", dayMoney, CFG.dailyItems, totalSp)).append(System.lineSeparator());
+
+            double totalClientPay = 0.0;
+            double totalMgmt = 0.0;
+            for (Partner p : CFG.partners) {
+                double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
+                double gross = dayMoney * share;
+                double cPay = gross * (p.percent / 100.0);
+                double mgmt = gross - cPay;
+                totalClientPay += cPay;
+                totalMgmt += mgmt;
+                sb.append(String.format(Locale.GERMANY, " - %s (%d/%d Sp. | Klient %.0f%% / Verw. %.0f%%): Klient = $%,.2f | Verwaltung = $%,.2f | Befehl: /pay %s %d",
+                    p.name, p.spawners, totalSp, p.percent, (100.0 - p.percent), cPay, mgmt, p.name, Math.round(cPay))).append(System.lineSeparator());
+            }
+            double ownTotal = dayMoney - totalClientPay;
+            sb.append(String.format(Locale.GERMANY, "Summe Auszahlungen Klienten: $%,.2f | Dein Gesamt-Anteil (inkl. $%,.2f Verwaltung): $%,.2f", totalClientPay, totalMgmt, ownTotal)).append(System.lineSeparator());
+            sb.append("====================================================").append(System.lineSeparator()).append(System.lineSeparator());
+
+            Files.writeString(REPORT_PATH, sb.toString(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception ignored) {}
+
+        CFG.dailyEarned = 0.0;
+        CFG.dailyItems = 0;
+        CFG.dayStartMs = System.currentTimeMillis();
+        saveConfig();
     }
 
     static String plain(ItemStack stack) {
@@ -117,6 +214,17 @@ public final class OrderHelperClient implements ClientModInitializer {
         return b.toString().toLowerCase(Locale.ROOT);
     }
 
+    static final class Partner {
+        String name;
+        int spawners;
+        double percent;
+        Partner(String name, int spawners, double percent) {
+            this.name = name;
+            this.spawners = spawners;
+            this.percent = percent;
+        }
+    }
+
     static final class Config {
         boolean spawnerMode = true;
         boolean playerMode = false;
@@ -126,6 +234,11 @@ public final class OrderHelperClient implements ClientModInitializer {
         String itemId = "minecraft:bone";
         int spawnerPages = 15;
         int delayTicks = 6;
+        int totalNetworkSpawners = 356;
+        double dailyEarned = 0.0;
+        int dailyItems = 0;
+        long dayStartMs = System.currentTimeMillis();
+        List<Partner> partners = new ArrayList<>();
     }
 
     enum State {
@@ -170,6 +283,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 if (closeGui && c.player != null) {
                     c.player.closeContainer();
                 }
+                saveConfig();
                 this.msg(c, "§cOrderHelper gestoppt");
             }
         }
@@ -180,6 +294,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             this.state = State.IDLE;
             this.alarmTicks = 1200;
             this.alarmReason = reason;
+            saveConfig();
             if (c.player != null) {
                 c.player.closeContainer();
             }
@@ -200,12 +315,19 @@ public final class OrderHelperClient implements ClientModInitializer {
                     String after = lower.substring(lower.indexOf("geliefert:") + 10).trim();
                     String numStr = after.split("[^0-9]")[0];
                     if (!numStr.isEmpty()) {
-                        this.deliveredItems += Integer.parseInt(numStr);
+                        int count = Integer.parseInt(numStr);
+                        this.deliveredItems += count;
+                        CFG.dailyItems += count;
                     }
                 } catch (Exception ignored) {}
             }
             if (lower.contains("auszahlung:") || lower.contains("verkauft für")) {
-                this.earnedMoney += this.parsePrice(lower);
+                double gain = this.parsePrice(lower);
+                if (gain > 0.0) {
+                    this.earnedMoney += gain;
+                    CFG.dailyEarned += gain;
+                    saveConfig();
+                }
             }
         }
 
@@ -322,6 +444,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                     this.pause();
                 }
+
                 case SPAWNER_OPEN -> {
                     if (this.isHandled(c) && this.isSpawnerGui(c, menu)) {
                         this.updateSpawnerPageCount(c, menu);
