@@ -16,6 +16,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -70,12 +71,15 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             while (this.toggleKey.consumeClick()) {}
 
-            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen)) {
+            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof ChatScreen)) {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
                 boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
                 if (downP && !this.prevP) {
-                    if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
-                    else BOT.toggle(client, true);
+                    if (BOT.alarmTicks > 0) {
+                        BOT.alarmTicks = 0;
+                    } else if (BOT.running || client.screen == null) {
+                        BOT.toggle(client, true);
+                    }
                 }
                 if (downU && !this.prevU) {
                     if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
