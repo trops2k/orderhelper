@@ -54,6 +54,8 @@ public final class OrderHelperClient implements ClientModInitializer {
     static String pendingPayPlayer = null;
     static long pendingPayAmount = 0L;
     static int pendingPayTimer = 0;
+    static String payToastText = "";
+    static int payToastTicks = 0;
 
     static Path resolveDesktopFolder() {
         Path home = Paths.get(System.getProperty("user.home"));
@@ -65,7 +67,6 @@ public final class OrderHelperClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         loadConfig();
-        check24hReset();
         this.menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
             "key.orderhelper.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC
         ));
@@ -90,9 +91,14 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             while (this.toggleKey.consumeClick()) {}
 
+            if (payToastTicks > 0) payToastTicks--;
+
             if (pendingPayPlayer != null && client.player != null && client.player.connection != null) {
                 if (pendingPayTimer == 12) {
                     client.player.connection.sendCommand("pay " + pendingPayPlayer + " " + pendingPayAmount);
+                    if (pendingPayAmount < 250_000L) {
+                        pendingPayPlayer = null;
+                    }
                 } else if (pendingPayTimer <= 0) {
                     client.player.connection.sendCommand("pay " + pendingPayPlayer + " " + pendingPayAmount + " confirm");
                     pendingPayPlayer = null;
@@ -114,7 +120,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                 this.prevP = downP;
                 this.prevU = downU;
             }
-            check24hReset();
             BOT.tick(client);
         });
     }
@@ -156,17 +161,8 @@ public final class OrderHelperClient implements ClientModInitializer {
         pendingPayPlayer = player;
         pendingPayAmount = amount;
         pendingPayTimer = 12;
-    }
-
-    static void check24hReset() {
-        if (CFG.dayStartMs <= 0L) {
-            CFG.dayStartMs = System.currentTimeMillis();
-            saveConfig();
-            return;
-        }
-        if (System.currentTimeMillis() - CFG.dayStartMs >= 86_400_000L) {
-            exportAndResetDaily("Automatische 24h-Abrechnung");
-        }
+        payToastText = player + ": " + String.format(Locale.GERMANY, "$%,d", amount);
+        payToastTicks = 100;
     }
 
     static void exportAndResetDaily(String reason) {
@@ -178,7 +174,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             StringBuilder sb = new StringBuilder();
             sb.append("====================================================").append(System.lineSeparator());
             sb.append("[").append(time).append("] ").append(reason).append(System.lineSeparator());
-            sb.append(String.format(Locale.GERMANY, "Gesamt-Einnahmen (24h): $%,.2f | Gelieferte Items: %,d | Gesamt-Spawner: %,d", dayMoney, CFG.dailyItems, totalSp)).append(System.lineSeparator());
+            sb.append(String.format(Locale.GERMANY, "Gesamt-Einnahmen: $%,.2f | Gelieferte Items: %,d | Gesamt-Spawner: %,d", dayMoney, CFG.dailyItems, totalSp)).append(System.lineSeparator());
 
             double totalClientPay = 0.0;
             double totalMgmt = 0.0;
@@ -199,6 +195,9 @@ public final class OrderHelperClient implements ClientModInitializer {
             Files.writeString(REPORT_PATH, sb.toString(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (Exception ignored) {}
 
+        for (Partner p : CFG.partners) {
+            p.paidOut = 0.0;
+        }
         CFG.dailyEarned = 0.0;
         CFG.dailyItems = 0;
         CFG.dayStartMs = System.currentTimeMillis();
@@ -218,6 +217,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         String name;
         int spawners;
         double percent;
+        double paidOut = 0.0;
         Partner(String name, int spawners, double percent) {
             this.name = name;
             this.spawners = spawners;
@@ -444,7 +444,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                     this.pause();
                 }
-
                 case SPAWNER_OPEN -> {
                     if (this.isHandled(c) && this.isSpawnerGui(c, menu)) {
                         this.updateSpawnerPageCount(c, menu);
@@ -710,6 +709,18 @@ public final class OrderHelperClient implements ClientModInitializer {
                 g.drawCenteredString(c.font, "§eNot-Aus aktiv (" + sec + "s) - Drücke P oder U zum Beenden", cx, cy + 4, 0xFFFFFF55);
             }
 
+            if (payToastTicks > 0) {
+                int tw = 195;
+                int tx1 = w - tw - 6;
+                int tx2 = w - 6;
+                int ty1 = this.running ? 76 : 6;
+                int ty2 = ty1 + 30;
+                g.fill(tx1, ty1, tx2, ty2, 0xCC0D2B14);
+                g.fill(tx1, ty1, tx1 + 3, ty2, 0xFF33FF66);
+                g.drawString(c.font, "§a§l✔ Auszahlung gesendet!", tx1 + 8, ty1 + 5, 0xFFFFFFFF);
+                g.drawString(c.font, "§f" + payToastText, tx1 + 8, ty1 + 17, 0xFFFFFFFF);
+            }
+
             if (!this.running) return;
             long elapsedSec = Math.max(1L, (System.currentTimeMillis() - this.sessionStartMs) / 1000L);
             int invItems = this.countTarget(c);
@@ -742,4 +753,3 @@ public final class OrderHelperClient implements ClientModInitializer {
         }
     }
 }
-
