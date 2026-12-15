@@ -652,8 +652,11 @@ public final class OrderHelperClient implements ClientModInitializer {
         double parsePrice(String x) {
             double best = 0.0;
             for (String line : x.split("\n")) {
-                if (line.contains("menge") || line.contains("anzahl") || line.contains("übrig") || line.contains("fortschritt")) continue;
-                if (!line.contains("$") && !line.contains("€") && !line.contains("preis") && !line.contains("pro") && !line.contains("geld")) continue;
+                if (line.contains("ausgezahlt") || line.contains("geliefert") || line.contains("menge") || line.contains("anzahl") || line.contains("übrig") || line.contains("fortschritt")) continue;
+                boolean isUnitPrice = line.contains("preis pro stück") || line.contains("preis pro stueck") || line.contains("preis pro");
+                if (!isUnitPrice && line.contains("/")) continue;
+                if (!isUnitPrice && !line.contains("$") && !line.contains("€") && !line.contains("preis") && !line.contains("geld")) continue;
+
                 String cleaned = line.replace(".", "").replace(",", ".");
                 int i = 0;
                 while (i < cleaned.length()) {
@@ -675,6 +678,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                                 else if (suf == 'm') val *= 1_000_000.0;
                                 else if (suf == 'b') val *= 1_000_000_000.0;
                             }
+                            if (isUnitPrice) return val;
                             best = Math.max(best, val);
                         } catch (Exception ignored) {}
                     } else {
@@ -684,6 +688,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             return best;
         }
+
 
         void renderHud(Minecraft c, GuiGraphics g) {
             if (c.font == null) return;
