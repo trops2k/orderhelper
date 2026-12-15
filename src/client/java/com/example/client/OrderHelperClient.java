@@ -10,7 +10,8 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -59,7 +60,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             BOT.onChat(Minecraft.getInstance(), message.getString());
         });
 
-        HudRenderCallback.EVENT.register((graphics, tickCounter) -> {
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("orderhelper", "hud"), (graphics, tickCounter) -> {
             BOT.renderHud(Minecraft.getInstance(), graphics);
         });
 
@@ -73,11 +74,8 @@ public final class OrderHelperClient implements ClientModInitializer {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
                 boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
                 if (downP && !this.prevP) {
-                    if (BOT.alarmTicks > 0) {
-                        BOT.alarmTicks = 0;
-                    } else {
-                        BOT.toggle(client, true);
-                    }
+                    if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
+                    else BOT.toggle(client, true);
                 }
                 if (downU && !this.prevU) {
                     if (BOT.alarmTicks > 0) BOT.alarmTicks = 0;
@@ -110,9 +108,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         StringBuilder b = new StringBuilder(stack.getHoverName().getString());
         ItemLore lore = stack.get(DataComponents.LORE);
         if (lore != null) {
-            for (Component line : lore.lines()) {
-                b.append('\n').append(line.getString());
-            }
+            for (Component line : lore.lines()) b.append('\n').append(line.getString());
         }
         return b.toString().toLowerCase(Locale.ROOT);
     }
@@ -145,10 +141,9 @@ public final class OrderHelperClient implements ClientModInitializer {
         int alarmTicks = 0;
         String alarmReason = "";
         long sessionStartMs = 0L;
-        int totalPagesDropped = 0;
-        int remainingSpawnerPages = -1;
+        int remainingSpawnerBones = -1;
         int deliveredItems = 0;
-        int lastInvCount = 0;
+        double earnedMoney = 0.0;
 
         void toggle(Minecraft c, boolean closeGui) {
             this.running = !this.running;
@@ -157,10 +152,9 @@ public final class OrderHelperClient implements ClientModInitializer {
                 this.spawnerDroppedPages = 0;
                 this.collectTicks = 0;
                 this.sessionStartMs = System.currentTimeMillis();
-                this.totalPagesDropped = 0;
-                this.remainingSpawnerPages = -1;
+                this.remainingSpawnerBones = -1;
                 this.deliveredItems = 0;
-                this.lastInvCount = this.countTarget(c);
+                this.earnedMoney = 0.0;
                 if (c.player != null) {
                     this.startPos = c.player.position();
                 }
@@ -188,11 +182,26 @@ public final class OrderHelperClient implements ClientModInitializer {
         }
 
         void onChat(Minecraft c, String raw) {
-            if (!this.running || !CFG.emergencyStop || c.player == null) return;
-            String self = c.player.getName().getString().toLowerCase(Locale.ROOT);
             String lower = raw.toLowerCase(Locale.ROOT);
-            if (!self.isEmpty() && lower.contains(self)) {
-                this.triggerAlarm(c, "CHAT-TAG ERKANNT!");
+            if (this.running && CFG.emergencyStop && c.player != null) {
+                String self = c.player.getName().getString().toLowerCase(Locale.ROOT);
+                if (!self.isEmpty() && lower.contains(self)) {
+                    this.triggerAlarm(c, "CHAT-TAG ERKANNT!");
+                    return;
+                }
+            }
+            if (!this.running) return;
+            if (lower.contains("geliefert:")) {
+                try {
+                    String after = lower.substring(lower.indexOf("geliefert:") + 10).trim();
+                    String numStr = after.split("[^0-9]")[0];
+                    if (!numStr.isEmpty()) {
+                        this.deliveredItems += Integer.parseInt(numStr);
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (lower.contains("auszahlung:") || lower.contains("verkauft für")) {
+                this.earnedMoney += this.parsePrice(lower);
             }
         }
 
@@ -262,7 +271,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                     int all = this.findByText(c, menu, "ganzes inventar liefern", "alles liefern");
                     if (all >= 0) {
-                        this.lastInvCount = this.countTarget(c);
                         this.click(c, menu, all);
                         this.state = State.CONFIRM;
                         this.pause();
@@ -287,11 +295,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                     }
                 }
                 case WAIT_RESULT -> {
-                    int nowCount = this.countTarget(c);
-                    if (nowCount < this.lastInvCount) {
-                        this.deliveredItems += (this.lastInvCount - nowCount);
-                        this.lastInvCount = nowCount;
-                    }
                     if (!this.hasTarget(c)) {
                         if (CFG.spawnerMode) {
                             c.player.closeContainer();
@@ -348,8 +351,9 @@ public final class OrderHelperClient implements ClientModInitializer {
                     if (drop >= 0) {
                         this.click(c, menu, drop);
                         this.spawnerDroppedPages++;
-                        this.totalPagesDropped++;
-                        if (this.remainingSpawnerPages > 0) this.remainingSpawnerPages--;
+                        if (this.remainingSpawnerBones > 0) {
+                            this.remainingSpawnerBones = Math.max(0, this.remainingSpawnerBones - 2304);
+                        }
                         this.pause();
                     } else {
                         c.player.closeContainer();
@@ -455,7 +459,6 @@ public final class OrderHelperClient implements ClientModInitializer {
         boolean hasTarget(Minecraft c) {
             return this.countTarget(c) > 0;
         }
-
         int findByText(Minecraft c, AbstractContainerMenu menu, String... needles) {
             for (Slot s : menu.slots) {
                 if (s.container == c.player.getInventory()) continue;
@@ -477,19 +480,15 @@ public final class OrderHelperClient implements ClientModInitializer {
             for (Slot s : menu.slots) {
                 if (s.container == c.player.getInventory() || s.getItem().isEmpty()) continue;
                 String x = plain(s.getItem());
-                int idx = x.indexOf("seite ");
-                if (idx >= 0) {
-                    String sub = x.substring(idx + 6).trim();
-                    int slash = sub.indexOf('/');
-                    if (slash > 0) {
-                        try {
-                            String right = sub.substring(slash + 1).replaceAll("[^0-9].*$", "");
-                            if (!right.isEmpty()) {
-                                this.remainingSpawnerPages = Integer.parseInt(right);
-                                return;
-                            }
-                        } catch (Exception ignored) {}
-                    }
+                if (x.contains("knochen:")) {
+                    try {
+                        String after = x.substring(x.indexOf("knochen:") + 8).trim();
+                        String numStr = after.split("\n")[0].replace(",", "").replace(".", "").replaceAll("[^0-9]", "");
+                        if (!numStr.isEmpty()) {
+                            this.remainingSpawnerBones = Integer.parseInt(numStr);
+                            return;
+                        }
+                    } catch (Exception ignored) {}
                 }
             }
         }
@@ -586,23 +585,33 @@ public final class OrderHelperClient implements ClientModInitializer {
 
             if (!this.running) return;
             long elapsedSec = Math.max(1L, (System.currentTimeMillis() - this.sessionStartMs) / 1000L);
+            int invItems = this.countTarget(c);
+            int spawnerBones = Math.max(0, this.remainingSpawnerBones);
+            int totalRemainingItems = spawnerBones + invItems;
+
             String eta = "berechne...";
-            if (this.remainingSpawnerPages >= 0 && this.totalPagesDropped > 0) {
-                double secPerPage = (double) elapsedSec / this.totalPagesDropped;
-                long remSec = Math.round(this.remainingSpawnerPages * secPerPage);
-                eta = "~" + (remSec / 60) + "m " + (remSec % 60) + "s (" + this.remainingSpawnerPages + " Seiten)";
-            } else if (this.remainingSpawnerPages >= 0) {
-                eta = this.remainingSpawnerPages + " Seiten übrig";
+            if (this.state == State.SPAWNER_WAIT && invItems == 0) {
+                eta = "0m 0s (Fertig!)";
+            } else if (this.remainingSpawnerBones >= 0 && this.deliveredItems > 0) {
+                double secPerItem = (double) elapsedSec / this.deliveredItems;
+                long remSec = Math.round(totalRemainingItems * secPerItem);
+                String remStr = String.format(java.util.Locale.GERMANY, "%,d", totalRemainingItems);
+                eta = "~" + (remSec / 60) + "m " + (remSec % 60) + "s (" + remStr + " übrig)";
+            } else if (this.remainingSpawnerBones >= 0) {
+                String remStr = String.format(java.util.Locale.GERMANY, "%,d", totalRemainingItems);
+                eta = remStr + " Knochen übrig";
             }
 
-            int boxW = 205;
+            String moneyStr = String.format(java.util.Locale.GERMANY, "$%,.0f", this.earnedMoney);
+            int boxW = 225;
             int x1 = w - boxW - 6;
             int x2 = w - 6;
-            g.fill(x1, 6, x2, 56, 0x99000000);
+            g.fill(x1, 6, x2, 68, 0x99000000);
             g.drawString(c.font, "§a§lOrderHelper: AN", x1 + 5, 10, 0xFFFFFFFF);
             g.drawString(c.font, "§7Status: §f" + this.state.name() + " (" + this.spawnerDroppedPages + "/" + CFG.spawnerPages + ")", x1 + 5, 22, 0xFFFFFFFF);
             g.drawString(c.font, "§7Restzeit: §e" + eta, x1 + 5, 34, 0xFFFFFFFF);
-            g.drawString(c.font, "§7Abgegeben: §b" + this.deliveredItems + " Items §8(" + (elapsedSec / 60) + "m)", x1 + 5, 46, 0xFFFFFFFF);
+            g.drawString(c.font, "§7Abgegeben: §b" + String.format(java.util.Locale.GERMANY, "%,d", this.deliveredItems) + " Items", x1 + 5, 46, 0xFFFFFFFF);
+            g.drawString(c.font, "§7Verdient: §a" + moneyStr + " §8(" + (elapsedSec / 60) + "m)", x1 + 5, 58, 0xFFFFFFFF);
         }
     }
 }
