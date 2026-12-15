@@ -14,6 +14,7 @@ public class PayoutScreen extends Screen {
     private EditBox spawnerBox;
     private EditBox percentBox;
     private int scrollOffset = 0;
+    private boolean lastCooldownActive = false;
 
     public PayoutScreen(Screen parent) {
         super(Component.literal("Spawner-Verwaltung & Auszahlung"));
@@ -68,6 +69,8 @@ public class PayoutScreen extends Screen {
         }).bounds(cx + 70, 47, 110, 20).build());
         int totalSpawners = OrderHelperClient.getEffectiveTotalSpawners();
         double dayMoney = OrderHelperClient.CFG.dailyEarned;
+        boolean onCooldown = OrderHelperClient.isPayBusy();
+        this.lastCooldownActive = onCooldown;
 
         int listY = 92;
         int maxVisible = Math.max(1, (this.height - 152) / 28);
@@ -83,17 +86,30 @@ public class PayoutScreen extends Screen {
             double openPay = Math.max(0.0, totalClientShare - p.paidOut);
             long roundedPay = Math.round(openPay);
 
-            Button payBtn = Button.builder(Component.literal(roundedPay > 0 ? "Auszahlen" : "Bezahlt"), btn -> {
-                if (roundedPay > 0) {
+            String btnLabel = onCooldown ? "Warte..." : (roundedPay > 0 ? "Auszahlen" : "Bezahlt");
+            Button payBtn = Button.builder(Component.literal(btnLabel), btn -> {
+                if (roundedPay > 0 && !OrderHelperClient.isPayBusy()) {
+                    p.lastPaidAmount = roundedPay;
                     p.paidOut += roundedPay;
                     OrderHelperClient.saveConfig();
-                    OrderHelperClient.queueAutoPay(p.name, roundedPay);
-                    OrderHelperClient.sendPartnerWebhook(p, roundedPay);
+                    OrderHelperClient.queueAutoPay(p, roundedPay);
                     this.init();
                 }
-            }).bounds(cx + 62, listY + 2, 54, 20).build();
-            payBtn.active = roundedPay > 0;
+            }).bounds(cx + 42, listY + 2, 52, 20).build();
+            payBtn.active = (roundedPay > 0 && !onCooldown);
             this.addRenderableWidget(payBtn);
+
+            Button undoBtn = Button.builder(Component.literal("↶"), btn -> {
+                if (p.paidOut > 0.0) {
+                    double revert = p.lastPaidAmount > 0.0 ? Math.min(p.paidOut, p.lastPaidAmount) : p.paidOut;
+                    p.paidOut = Math.max(0.0, p.paidOut - revert);
+                    p.lastPaidAmount = 0.0;
+                    OrderHelperClient.saveConfig();
+                    this.init();
+                }
+            }).bounds(cx + 97, listY + 2, 20, 20).build();
+            undoBtn.active = (p.paidOut > 0.0);
+            this.addRenderableWidget(undoBtn);
 
             this.addRenderableWidget(Button.builder(Component.literal("Edit"), btn -> {
                 if (this.minecraft != null) {
@@ -107,7 +123,7 @@ public class PayoutScreen extends Screen {
                     OrderHelperClient.saveConfig();
                     this.init();
                 }
-            }).bounds(cx + 158, listY + 2, 22, 20).build());
+            }).bounds(cx + 157, listY + 2, 23, 20).build());
 
             listY += 28;
         }
@@ -115,21 +131,39 @@ public class PayoutScreen extends Screen {
         int bottomY = this.height - 28;
         this.addRenderableWidget(Button.builder(Component.literal("<- Zurück"), btn -> {
             if (this.minecraft != null) this.minecraft.setScreen(this.parent);
-        }).bounds(cx - 180, bottomY, 85, 20).build());
+        }).bounds(cx - 180, bottomY, 64, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Abrechnen & Reset"), btn -> {
             OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
             this.init();
-        }).bounds(cx - 88, bottomY, 175, 20).build());
+        }).bounds(cx - 112, bottomY, 114, 20).build());
+
+        Button payAllBtn = Button.builder(Component.literal(onCooldown ? "Zahlt aus..." : "Alle auszahlen"), btn -> {
+            if (!OrderHelperClient.isPayBusy()) {
+                OrderHelperClient.payAllOpenPartners();
+                this.init();
+            }
+        }).bounds(cx + 6, bottomY, 96, 20).build();
+        payAllBtn.active = !onCooldown;
+        this.addRenderableWidget(payAllBtn);
 
         if (OrderHelperClient.CFG.partners.size() > maxVisible) {
             this.addRenderableWidget(Button.builder(Component.literal("▲"), btn -> {
                 if (this.scrollOffset > 0) { this.scrollOffset--; this.init(); }
-            }).bounds(cx + 95, bottomY, 40, 20).build());
+            }).bounds(cx + 106, bottomY, 35, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("▼"), btn -> {
                 if (this.scrollOffset + maxVisible < OrderHelperClient.CFG.partners.size()) { this.scrollOffset++; this.init(); }
-            }).bounds(cx + 140, bottomY, 40, 20).build());
+            }).bounds(cx + 144, bottomY, 36, 20).build());
+        }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        boolean nowBusy = OrderHelperClient.isPayBusy();
+        if (nowBusy != this.lastCooldownActive) {
+            this.init();
         }
     }
 
