@@ -1,0 +1,177 @@
+package com.example.client;
+
+import java.util.Locale;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+public class PayoutScreen extends Screen {
+    private final Screen parent;
+    private EditBox totalSpawnerBox;
+    private EditBox nameBox;
+    private EditBox spawnerBox;
+    private EditBox percentBox;
+    private int scrollOffset = 0;
+
+    public PayoutScreen(Screen parent) {
+        super(Component.literal("Spawner-Verwaltung & 24h-Auszahlung"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        this.clearWidgets();
+        int cx = this.width / 2;
+
+        this.totalSpawnerBox = new EditBox(this.font, cx - 75, 24, 65, 18, Component.literal("Gesamt"));
+        this.totalSpawnerBox.setMaxLength(6);
+        this.totalSpawnerBox.setValue(String.valueOf(OrderHelperClient.CFG.totalNetworkSpawners));
+        this.totalSpawnerBox.setHint(Component.literal("Gesamt-Sp."));
+        this.addRenderableWidget(this.totalSpawnerBox);
+
+        this.addRenderableWidget(Button.builder(Component.literal("Gesamt speichern"), btn -> {
+            try {
+                OrderHelperClient.CFG.totalNetworkSpawners = Math.max(1, Integer.parseInt(this.totalSpawnerBox.getValue().trim()));
+                OrderHelperClient.saveConfig();
+                this.init();
+            } catch (NumberFormatException ignored) {}
+        }).bounds(cx - 5, 23, 105, 20).build());
+
+        this.nameBox = new EditBox(this.font, cx - 180, 48, 105, 18, Component.literal("Name"));
+        this.nameBox.setMaxLength(24);
+        this.nameBox.setHint(Component.literal("Spielername"));
+        this.addRenderableWidget(this.nameBox);
+
+        this.spawnerBox = new EditBox(this.font, cx - 70, 48, 65, 18, Component.literal("Spawner"));
+        this.spawnerBox.setMaxLength(6);
+        this.spawnerBox.setHint(Component.literal("Spawner"));
+        this.addRenderableWidget(this.spawnerBox);
+
+        this.percentBox = new EditBox(this.font, cx, 48, 65, 18, Component.literal("Klient %"));
+        this.percentBox.setMaxLength(5);
+        this.percentBox.setHint(Component.literal("Klient %"));
+        this.addRenderableWidget(this.percentBox);
+
+        this.addRenderableWidget(Button.builder(Component.literal("+ Hinzufügen"), btn -> {
+            String name = this.nameBox.getValue().trim();
+            if (!name.isEmpty()) {
+                try {
+                    int spawners = Math.max(1, Integer.parseInt(this.spawnerBox.getValue().trim()));
+                    double pct = Math.max(0.0, Math.min(100.0, Double.parseDouble(this.percentBox.getValue().trim().replace(",", "."))));
+                    OrderHelperClient.CFG.partners.add(new OrderHelperClient.Partner(name, spawners, pct));
+                    OrderHelperClient.saveConfig();
+                    this.init();
+                } catch (NumberFormatException ignored) {}
+            }
+        }).bounds(cx + 70, 47, 110, 20).build());
+        int totalSpawners = OrderHelperClient.getEffectiveTotalSpawners();
+        double dayMoney = OrderHelperClient.CFG.dailyEarned;
+
+        int listY = 92;
+        int maxVisible = Math.max(1, (this.height - 140) / 28);
+        int start = Math.min(this.scrollOffset, Math.max(0, OrderHelperClient.CFG.partners.size() - 1));
+        int end = Math.min(OrderHelperClient.CFG.partners.size(), start + maxVisible);
+
+        for (int i = start; i < end; i++) {
+            final int idx = i;
+            OrderHelperClient.Partner p = OrderHelperClient.CFG.partners.get(idx);
+            double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
+            double grossForSpawners = dayMoney * share;
+            double clientPay = grossForSpawners * (p.percent / 100.0);
+            long roundedPay = Math.round(clientPay);
+
+            this.addRenderableWidget(Button.builder(Component.literal("Auszahlen"), btn -> {
+                if (roundedPay > 0) {
+                    OrderHelperClient.queueAutoPay(p.name, roundedPay);
+                }
+            }).bounds(cx + 95, listY + 2, 58, 20).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
+                if (idx >= 0 && idx < OrderHelperClient.CFG.partners.size()) {
+                    OrderHelperClient.CFG.partners.remove(idx);
+                    OrderHelperClient.saveConfig();
+                    this.init();
+                }
+            }).bounds(cx + 157, listY + 2, 23, 20).build());
+
+            listY += 28;
+        }
+
+        int bottomY = this.height - 28;
+        this.addRenderableWidget(Button.builder(Component.literal("<- Zurück"), btn -> {
+            if (this.minecraft != null) this.minecraft.setScreen(this.parent);
+        }).bounds(cx - 180, bottomY, 85, 20).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("24h Abrechnen & Reset"), btn -> {
+            OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
+            this.init();
+        }).bounds(cx - 88, bottomY, 175, 20).build());
+
+        if (OrderHelperClient.CFG.partners.size() > maxVisible) {
+            this.addRenderableWidget(Button.builder(Component.literal("▲"), btn -> {
+                if (this.scrollOffset > 0) { this.scrollOffset--; this.init(); }
+            }).bounds(cx + 95, bottomY, 40, 20).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("▼"), btn -> {
+                if (this.scrollOffset + maxVisible < OrderHelperClient.CFG.partners.size()) { this.scrollOffset++; this.init(); }
+            }).bounds(cx + 140, bottomY, 40, 20).build());
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.render(g, mouseX, mouseY, partialTick);
+        int cx = this.width / 2;
+        g.drawCenteredString(this.font, this.title, cx, 8, 0xFFFFFFFF);
+        g.drawString(this.font, "Gesamt-Spawner:", cx - 180, 29, 0xFFCCCCCC);
+
+        int totalSpawners = OrderHelperClient.getEffectiveTotalSpawners();
+        int partnerSum = OrderHelperClient.getPartnerSpawnerSum();
+        int ownSpawners = Math.max(0, totalSpawners - partnerSum);
+        double dayMoney = OrderHelperClient.CFG.dailyEarned;
+
+        long remMs = Math.max(0L, 86_400_000L - (System.currentTimeMillis() - OrderHelperClient.CFG.dayStartMs));
+        long remH = remMs / 3_600_000L;
+        long remM = (remMs % 3_600_000L) / 60_000L;
+
+        String info = String.format(Locale.GERMANY, "24h-Kasse: $%,.0f | Eigene Sp.: %d/%d | Auto-Reset in %dh %dm", dayMoney, ownSpawners, totalSpawners, remH, remM);
+        g.drawCenteredString(this.font, info, cx, 74, 0xFFFFFF55);
+
+        double totalClientPayouts = 0.0;
+        double totalMgmtFee = 0.0;
+
+        for (OrderHelperClient.Partner p : OrderHelperClient.CFG.partners) {
+            double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
+            double gross = dayMoney * share;
+            double cPay = gross * (p.percent / 100.0);
+            totalClientPayouts += cPay;
+            totalMgmtFee += (gross - cPay);
+        }
+
+        int listY = 92;
+        int maxVisible = Math.max(1, (this.height - 140) / 28);
+        int start = Math.min(this.scrollOffset, Math.max(0, OrderHelperClient.CFG.partners.size() - 1));
+        int end = Math.min(OrderHelperClient.CFG.partners.size(), start + maxVisible);
+
+        for (int i = start; i < end; i++) {
+            OrderHelperClient.Partner p = OrderHelperClient.CFG.partners.get(i);
+            double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
+            double gross = dayMoney * share;
+            double cPay = gross * (p.percent / 100.0);
+            double mgmt = gross - cPay;
+            double mgmtPct = 100.0 - p.percent;
+
+            String top = String.format(Locale.GERMANY, "§f§l%s §7(%d/%d Sp. | Klient %.0f%% / Verw. %.0f%%)", p.name, p.spawners, totalSpawners, p.percent, mgmtPct);
+            String bot = String.format(Locale.GERMANY, "§aKlient: $%,.0f   §bVerwaltung (Du): $%,.0f", cPay, mgmt);
+            g.drawString(this.font, top, cx - 180, listY, 0xFFFFFFFF);
+            g.drawString(this.font, bot, cx - 180, listY + 11, 0xFFFFFFFF);
+            listY += 28;
+        }
+
+        double totalOwnKeep = dayMoney - totalClientPayouts;
+        String summary = String.format(Locale.GERMANY, "§7Auszahlung Klienten: §a$%,.0f  §8|  §7Dein Gesamt-Anteil (inkl. §b$%,.0f§7 Verw.): §e§l$%,.0f", totalClientPayouts, totalMgmtFee, totalOwnKeep);
+        g.drawCenteredString(this.font, summary, cx, this.height - 44, 0xFFFFFFFF);
+    }
+}
