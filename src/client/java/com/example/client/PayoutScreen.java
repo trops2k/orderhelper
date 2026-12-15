@@ -88,11 +88,18 @@ public class PayoutScreen extends Screen {
                     p.paidOut += roundedPay;
                     OrderHelperClient.saveConfig();
                     OrderHelperClient.queueAutoPay(p.name, roundedPay);
+                    OrderHelperClient.sendPartnerWebhook(p, roundedPay);
                     this.init();
                 }
-            }).bounds(cx + 95, listY + 2, 58, 20).build();
+            }).bounds(cx + 62, listY + 2, 54, 20).build();
             payBtn.active = roundedPay > 0;
             this.addRenderableWidget(payBtn);
+
+            this.addRenderableWidget(Button.builder(Component.literal("Edit"), btn -> {
+                if (this.minecraft != null) {
+                    this.minecraft.setScreen(new PartnerEditScreen(this, p));
+                }
+            }).bounds(cx + 120, listY + 2, 34, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
                 if (idx >= 0 && idx < OrderHelperClient.CFG.partners.size()) {
@@ -100,7 +107,7 @@ public class PayoutScreen extends Screen {
                     OrderHelperClient.saveConfig();
                     this.init();
                 }
-            }).bounds(cx + 157, listY + 2, 23, 20).build());
+            }).bounds(cx + 158, listY + 2, 22, 20).build());
 
             listY += 28;
         }
@@ -173,9 +180,10 @@ public class PayoutScreen extends Screen {
             double openPay = Math.max(0.0, cPay - p.paidOut);
             double mgmt = gross - cPay;
             double mgmtPct = 100.0 - p.percent;
+            String dcTag = (p.webhookUrl != null && !p.webhookUrl.isBlank()) ? " §9[DC]" : "";
 
-            String top = String.format(Locale.GERMANY, "§f§l%s §7(%d/%d Sp. | Klient %.0f%% / Verw. %.0f%%)", p.name, p.spawners, totalSpawners, p.percent, mgmtPct);
-            String bot = String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f)  §bVerw.: $%,.0f", openPay, p.paidOut, mgmt);
+            String top = String.format(Locale.GERMANY, "§f§l%s%s §7(%d/%d Sp. | %.0f%%/%.0f%%)", p.name, dcTag, p.spawners, totalSpawners, p.percent, mgmtPct);
+            String bot = String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f) §bVerw.: $%,.0f", openPay, p.paidOut, mgmt);
             g.drawString(this.font, top, cx - 180, listY, 0xFFFFFFFF);
             g.drawString(this.font, bot, cx - 180, listY + 11, 0xFFFFFFFF);
             listY += 28;
