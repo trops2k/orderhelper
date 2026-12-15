@@ -12,6 +12,7 @@ public class PartnerEditScreen extends Screen {
     private EditBox nameBox;
     private EditBox spawnerBox;
     private EditBox percentBox;
+    private EditBox discordIdBox;
     private EditBox webhookBox;
 
     public PartnerEditScreen(Screen parent, OrderHelperClient.Partner partner) {
@@ -23,13 +24,13 @@ public class PartnerEditScreen extends Screen {
     @Override
     protected void init() {
         int cx = this.width / 2;
-        int y = 36;
+        int y = 32;
 
         this.nameBox = new EditBox(this.font, cx - 130, y, 260, 18, Component.literal("Name"));
         this.nameBox.setMaxLength(32);
         this.nameBox.setValue(this.partner.name);
         this.addRenderableWidget(this.nameBox);
-        y += 32;
+        y += 30;
 
         this.spawnerBox = new EditBox(this.font, cx - 130, y, 125, 18, Component.literal("Spawner"));
         this.spawnerBox.setMaxLength(6);
@@ -40,14 +41,21 @@ public class PartnerEditScreen extends Screen {
         this.percentBox.setMaxLength(6);
         this.percentBox.setValue(String.valueOf(this.partner.percent));
         this.addRenderableWidget(this.percentBox);
-        y += 32;
+        y += 30;
+
+        this.discordIdBox = new EditBox(this.font, cx - 130, y, 260, 18, Component.literal("Discord User-ID"));
+        this.discordIdBox.setMaxLength(30);
+        this.discordIdBox.setValue(this.partner.discordUserId != null ? this.partner.discordUserId : "");
+        this.discordIdBox.setHint(Component.literal("z.B. 987654321098765432 (für @Ping im Ticket)"));
+        this.addRenderableWidget(this.discordIdBox);
+        y += 30;
 
         this.webhookBox = new EditBox(this.font, cx - 130, y, 260, 18, Component.literal("Discord Webhook"));
         this.webhookBox.setMaxLength(300);
         this.webhookBox.setValue(this.partner.webhookUrl != null ? this.partner.webhookUrl : "");
         this.webhookBox.setHint(Component.literal("https://discord.com... (Strg+V)"));
         this.addRenderableWidget(this.webhookBox);
-        y += 30;
+        y += 28;
 
         this.addRenderableWidget(Button.builder(Component.literal("Speichern"), btn -> {
             String newName = this.nameBox.getValue().trim();
@@ -58,6 +66,7 @@ public class PartnerEditScreen extends Screen {
             try {
                 this.partner.percent = Math.max(0.0, Math.min(100.0, Double.parseDouble(this.percentBox.getValue().trim().replace(",", "."))));
             } catch (NumberFormatException ignored) {}
+            this.partner.discordUserId = this.discordIdBox.getValue().trim().replaceAll("[^0-9]", "");
             this.partner.webhookUrl = this.webhookBox.getValue().trim();
             OrderHelperClient.saveConfig();
             if (this.minecraft != null) this.minecraft.setScreen(this.parent);
@@ -72,10 +81,11 @@ public class PartnerEditScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
-        g.drawCenteredString(this.font, this.title, cx, 10, 0xFFFFFFFF);
-        g.drawString(this.font, "Spielername:", cx - 130, 25, 0xFFCCCCCC);
-        g.drawString(this.font, "Spawner-Anzahl:", cx - 130, 57, 0xFFCCCCCC);
-        g.drawString(this.font, "Klient Anteil (%):", cx + 5, 57, 0xFFCCCCCC);
-        g.drawString(this.font, "Discord-Webhook-URL (optional):", cx - 130, 89, 0xFFCCCCCC);
+        g.drawCenteredString(this.font, this.title, cx, 8, 0xFFFFFFFF);
+        g.drawString(this.font, "Spielername:", cx - 130, 21, 0xFFCCCCCC);
+        g.drawString(this.font, "Spawner-Anzahl:", cx - 130, 51, 0xFFCCCCCC);
+        g.drawString(this.font, "Klient Anteil (%):", cx + 5, 51, 0xFFCCCCCC);
+        g.drawString(this.font, "Discord User-ID (optional für @Ping):", cx - 130, 81, 0xFFCCCCCC);
+        g.drawString(this.font, "Discord-Webhook-URL (optional):", cx - 130, 111, 0xFFCCCCCC);
     }
 }
