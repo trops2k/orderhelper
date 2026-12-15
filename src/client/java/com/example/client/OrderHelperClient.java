@@ -106,7 +106,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 pendingPayTimer--;
             }
 
-            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof ChatScreen)) {
+            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof ChatScreen)) {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
                 boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
                 if (downP && !this.prevP) {
@@ -165,6 +165,31 @@ public final class OrderHelperClient implements ClientModInitializer {
         payToastTicks = 100;
     }
 
+    static void sendPartnerWebhook(Partner p, long amount) {
+        if (p.webhookUrl == null || p.webhookUrl.isBlank()) return;
+        final String url = p.webhookUrl.trim();
+        final String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy - HH:mm"));
+        final String amountStr = String.format(Locale.GERMANY, "$%,d", amount);
+        final String agreement = String.format(Locale.GERMANY, "%.0f%% Klient / %.0f%% Verwaltung", p.percent, (100.0 - p.percent));
+
+        new Thread(() -> {
+            try {
+                String json = "{\"embeds\":[{\"title\":\"Spawner-Auszahlung bestätigt\",\"color\":3066993,\"fields\":["
+                    + "{\"name\":\"Klient\",\"value\":\"" + p.name.replace("\"", "") + "\",\"inline\":true},"
+                    + "{\"name\":\"Ausgezahlter Betrag\",\"value\":\"**" + amountStr + "**\",\"inline\":true},"
+                    + "{\"name\":\"Vereinbarung\",\"value\":\"" + agreement + "\",\"inline\":false},"
+                    + "{\"name\":\"Zeitpunkt\",\"value\":\"" + time + " Uhr\",\"inline\":false}"
+                    + "]}]}";
+                java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(url))
+                    .header("Content-Type", "application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(json, java.nio.charset.StandardCharsets.UTF_8))
+                    .build();
+                java.net.http.HttpClient.newHttpClient().send(req, java.net.http.HttpResponse.BodyHandlers.discarding());
+            } catch (Exception ignored) {}
+        }, "OrderHelper-Discord").start();
+    }
+
     static void exportAndResetDaily(String reason) {
         try {
             Files.createDirectories(FOLDER_PATH);
@@ -218,6 +243,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         int spawners;
         double percent;
         double paidOut = 0.0;
+        String webhookUrl = "";
         Partner(String name, int spawners, double percent) {
             this.name = name;
             this.spawners = spawners;
@@ -688,7 +714,6 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             return best;
         }
-
 
         void renderHud(Minecraft c, GuiGraphics g) {
             if (c.font == null) return;
