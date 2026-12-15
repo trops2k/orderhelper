@@ -171,10 +171,13 @@ public final class OrderHelperClient implements ClientModInitializer {
         final String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy - HH:mm"));
         final String amountStr = String.format(Locale.GERMANY, "$%,d", amount);
         final String agreement = String.format(Locale.GERMANY, "%.0f%% Klient / %.0f%% Verwaltung", p.percent, (100.0 - p.percent));
+        final String pingPart = (p.discordUserId != null && !p.discordUserId.isBlank())
+            ? "\"content\":\"<@" + p.discordUserId.trim() + ">\","
+            : "";
 
         new Thread(() -> {
             try {
-                String json = "{\"embeds\":[{\"title\":\"Spawner-Auszahlung bestätigt\",\"color\":3066993,\"fields\":["
+                String json = "{" + pingPart + "\"embeds\":[{\"title\":\"Spawner-Auszahlung bestätigt\",\"color\":3066993,\"fields\":["
                     + "{\"name\":\"Klient\",\"value\":\"" + p.name.replace("\"", "") + "\",\"inline\":true},"
                     + "{\"name\":\"Ausgezahlter Betrag\",\"value\":\"**" + amountStr + "**\",\"inline\":true},"
                     + "{\"name\":\"Vereinbarung\",\"value\":\"" + agreement + "\",\"inline\":false},"
@@ -189,6 +192,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             } catch (Exception ignored) {}
         }, "OrderHelper-Discord").start();
     }
+
 
     static void exportAndResetDaily(String reason) {
         try {
@@ -243,6 +247,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         int spawners;
         double percent;
         double paidOut = 0.0;
+        String discordUserId = "";
         String webhookUrl = "";
         Partner(String name, int spawners, double percent) {
             this.name = name;
@@ -250,6 +255,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             this.percent = percent;
         }
     }
+
 
     static final class Config {
         boolean spawnerMode = true;
