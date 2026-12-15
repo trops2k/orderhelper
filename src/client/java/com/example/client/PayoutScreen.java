@@ -16,7 +16,7 @@ public class PayoutScreen extends Screen {
     private int scrollOffset = 0;
 
     public PayoutScreen(Screen parent) {
-        super(Component.literal("Spawner-Verwaltung & 24h-Auszahlung"));
+        super(Component.literal("Spawner-Verwaltung & Auszahlung"));
         this.parent = parent;
     }
 
@@ -79,14 +79,22 @@ public class PayoutScreen extends Screen {
             OrderHelperClient.Partner p = OrderHelperClient.CFG.partners.get(idx);
             double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
             double grossForSpawners = dayMoney * share;
-            double clientPay = grossForSpawners * (p.percent / 100.0);
-            long roundedPay = Math.round(clientPay);
+            double totalClientShare = grossForSpawners * (p.percent / 100.0);
+            double openPay = Math.max(0.0, totalClientShare - p.paidOut);
+            long roundedPay = Math.round(openPay);
 
-            this.addRenderableWidget(Button.builder(Component.literal("Auszahlen"), btn -> {
+            Button payBtn = Button.builder(Component.literal(roundedPay > 0 ? "Auszahlen" : "Bezahlt"), btn -> {
                 if (roundedPay > 0) {
+                    p.paidOut += roundedPay;
+                    OrderHelperClient.saveConfig();
                     OrderHelperClient.queueAutoPay(p.name, roundedPay);
+                    if (this.minecraft != null) {
+                        this.minecraft.setScreen(null);
+                    }
                 }
-            }).bounds(cx + 95, listY + 2, 58, 20).build());
+            }).bounds(cx + 95, listY + 2, 58, 20).build();
+            payBtn.active = roundedPay > 0;
+            this.addRenderableWidget(payBtn);
 
             this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
                 if (idx >= 0 && idx < OrderHelperClient.CFG.partners.size()) {
@@ -104,7 +112,7 @@ public class PayoutScreen extends Screen {
             if (this.minecraft != null) this.minecraft.setScreen(this.parent);
         }).bounds(cx - 180, bottomY, 85, 20).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("24h Abrechnen & Reset"), btn -> {
+        this.addRenderableWidget(Button.builder(Component.literal("Abrechnen & Reset"), btn -> {
             OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
             this.init();
         }).bounds(cx - 88, bottomY, 175, 20).build());
@@ -132,21 +140,21 @@ public class PayoutScreen extends Screen {
         int ownSpawners = Math.max(0, totalSpawners - partnerSum);
         double dayMoney = OrderHelperClient.CFG.dailyEarned;
 
-        long remMs = Math.max(0L, 86_400_000L - (System.currentTimeMillis() - OrderHelperClient.CFG.dayStartMs));
-        long remH = remMs / 3_600_000L;
-        long remM = (remMs % 3_600_000L) / 60_000L;
+        long elapsedMs = Math.max(0L, System.currentTimeMillis() - OrderHelperClient.CFG.dayStartMs);
+        long elH = elapsedMs / 3_600_000L;
+        long elM = (elapsedMs % 3_600_000L) / 60_000L;
 
-        String info = String.format(Locale.GERMANY, "24h-Kasse: $%,.0f | Eigene Sp.: %d/%d | Auto-Reset in %dh %dm", dayMoney, ownSpawners, totalSpawners, remH, remM);
+        String info = String.format(Locale.GERMANY, "Kasse: $%,.0f | Eigene Sp.: %d/%d | Seit Reset: %dh %dm", dayMoney, ownSpawners, totalSpawners, elH, elM);
         g.drawCenteredString(this.font, info, cx, 74, 0xFFFFFF55);
 
-        double totalClientPayouts = 0.0;
+        double totalOpenClientPayouts = 0.0;
         double totalMgmtFee = 0.0;
 
         for (OrderHelperClient.Partner p : OrderHelperClient.CFG.partners) {
             double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
             double gross = dayMoney * share;
             double cPay = gross * (p.percent / 100.0);
-            totalClientPayouts += cPay;
+            totalOpenClientPayouts += Math.max(0.0, cPay - p.paidOut);
             totalMgmtFee += (gross - cPay);
         }
 
@@ -160,18 +168,18 @@ public class PayoutScreen extends Screen {
             double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
             double gross = dayMoney * share;
             double cPay = gross * (p.percent / 100.0);
+            double openPay = Math.max(0.0, cPay - p.paidOut);
             double mgmt = gross - cPay;
             double mgmtPct = 100.0 - p.percent;
 
             String top = String.format(Locale.GERMANY, "§f§l%s §7(%d/%d Sp. | Klient %.0f%% / Verw. %.0f%%)", p.name, p.spawners, totalSpawners, p.percent, mgmtPct);
-            String bot = String.format(Locale.GERMANY, "§aKlient: $%,.0f   §bVerwaltung (Du): $%,.0f", cPay, mgmt);
+            String bot = String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f)  §bVerw.: $%,.0f", openPay, p.paidOut, mgmt);
             g.drawString(this.font, top, cx - 180, listY, 0xFFFFFFFF);
             g.drawString(this.font, bot, cx - 180, listY + 11, 0xFFFFFFFF);
             listY += 28;
         }
 
-        double totalOwnKeep = dayMoney - totalClientPayouts;
-        String summary = String.format(Locale.GERMANY, "§7Auszahlung Klienten: §a$%,.0f  §8|  §7Dein Gesamt-Anteil (inkl. §b$%,.0f§7 Verw.): §e§l$%,.0f", totalClientPayouts, totalMgmtFee, totalOwnKeep);
+        String summary = String.format(Locale.GERMANY, "§7Noch auszuzahlen: §a$%,.0f  §8|  §7Deine Verwaltung: §b$%,.0f", totalOpenClientPayouts, totalMgmtFee);
         g.drawCenteredString(this.font, summary, cx, this.height - 44, 0xFFFFFFFF);
     }
 }
