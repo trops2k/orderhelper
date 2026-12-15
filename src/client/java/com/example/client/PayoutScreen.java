@@ -70,7 +70,7 @@ public class PayoutScreen extends Screen {
         double dayMoney = OrderHelperClient.CFG.dailyEarned;
 
         int listY = 92;
-        int maxVisible = Math.max(1, (this.height - 140) / 28);
+        int maxVisible = Math.max(1, (this.height - 152) / 28);
         int start = Math.min(this.scrollOffset, Math.max(0, OrderHelperClient.CFG.partners.size() - 1));
         int end = Math.min(OrderHelperClient.CFG.partners.size(), start + maxVisible);
 
@@ -145,19 +145,23 @@ public class PayoutScreen extends Screen {
         String info = String.format(Locale.GERMANY, "Kasse: $%,.0f | Eigene Sp.: %d/%d | Seit Reset: %dh %dm", dayMoney, ownSpawners, totalSpawners, elH, elM);
         g.drawCenteredString(this.font, info, cx, 74, 0xFFFFFF55);
 
+        double totalClientAll = 0.0;
         double totalOpenClientPayouts = 0.0;
+        double totalPaidClientPayouts = 0.0;
         double totalMgmtFee = 0.0;
 
         for (OrderHelperClient.Partner p : OrderHelperClient.CFG.partners) {
             double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
             double gross = dayMoney * share;
             double cPay = gross * (p.percent / 100.0);
+            totalClientAll += cPay;
             totalOpenClientPayouts += Math.max(0.0, cPay - p.paidOut);
+            totalPaidClientPayouts += p.paidOut;
             totalMgmtFee += (gross - cPay);
         }
 
         int listY = 92;
-        int maxVisible = Math.max(1, (this.height - 140) / 28);
+        int maxVisible = Math.max(1, (this.height - 152) / 28);
         int start = Math.min(this.scrollOffset, Math.max(0, OrderHelperClient.CFG.partners.size() - 1));
         int end = Math.min(OrderHelperClient.CFG.partners.size(), start + maxVisible);
 
@@ -177,8 +181,14 @@ public class PayoutScreen extends Screen {
             listY += 28;
         }
 
-        String summary = String.format(Locale.GERMANY, "§7Noch auszuzahlen: §a$%,.0f  §8|  §7Deine Verwaltung: §b$%,.0f", totalOpenClientPayouts, totalMgmtFee);
-        g.drawCenteredString(this.font, summary, cx, this.height - 44, 0xFFFFFFFF);
+        double ownSpawnersProfit = Math.max(0.0, dayMoney - totalClientAll - totalMgmtFee);
+        double totalYourProfit = ownSpawnersProfit + totalMgmtFee;
+
+        String clientLine = String.format(Locale.GERMANY, "§7Klienten Gesamt: §a§l$%,.0f §8(Offen: §a$%,.0f §8| Gezahlt: $%,.0f)", totalClientAll, totalOpenClientPayouts, totalPaidClientPayouts);
+        String ownLine = String.format(Locale.GERMANY, "§7Dein Gewinn Gesamt: §e§l$%,.0f §8(Eigene Sp.: $%,.0f + §bVerw.: $%,.0f§8)", totalYourProfit, ownSpawnersProfit, totalMgmtFee);
+
+        g.drawCenteredString(this.font, clientLine, cx, this.height - 54, 0xFFFFFFFF);
+        g.drawCenteredString(this.font, ownLine, cx, this.height - 42, 0xFFFFFFFF);
 
         if (OrderHelperClient.payToastTicks > 0) {
             int tw = 195;
