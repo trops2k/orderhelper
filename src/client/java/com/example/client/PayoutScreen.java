@@ -88,9 +88,7 @@ public class PayoutScreen extends Screen {
                     p.paidOut += roundedPay;
                     OrderHelperClient.saveConfig();
                     OrderHelperClient.queueAutoPay(p.name, roundedPay);
-                    if (this.minecraft != null) {
-                        this.minecraft.setScreen(null);
-                    }
+                    this.init();
                 }
             }).bounds(cx + 95, listY + 2, 58, 20).build();
             payBtn.active = roundedPay > 0;
@@ -181,5 +179,15 @@ public class PayoutScreen extends Screen {
 
         String summary = String.format(Locale.GERMANY, "§7Noch auszuzahlen: §a$%,.0f  §8|  §7Deine Verwaltung: §b$%,.0f", totalOpenClientPayouts, totalMgmtFee);
         g.drawCenteredString(this.font, summary, cx, this.height - 44, 0xFFFFFFFF);
+
+        if (OrderHelperClient.payToastTicks > 0) {
+            int tw = 195;
+            int tx1 = this.width - tw - 6;
+            int tx2 = this.width - 6;
+            g.fill(tx1, 6, tx2, 36, 0xCC0D2B14);
+            g.fill(tx1, 6, tx1 + 3, 36, 0xFF33FF66);
+            g.drawString(this.font, "§a§l✔ Auszahlung gesendet!", tx1 + 8, 11, 0xFFFFFFFF);
+            g.drawString(this.font, "§f" + OrderHelperClient.payToastText, tx1 + 8, 23, 0xFFFFFFFF);
+        }
     }
 }
