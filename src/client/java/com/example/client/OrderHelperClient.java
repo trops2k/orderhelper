@@ -128,7 +128,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 payStepTimer--;
             }
 
-            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof ChatScreen)) {
+            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof StatsScreen) && !(client.screen instanceof ChatScreen)) {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
                 boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
                 if (downP && !this.prevP) {
@@ -153,6 +153,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                     if (loaded.partners == null) loaded.partners = new ArrayList<>();
                     if (loaded.dayStartMs <= 0L) loaded.dayStartMs = System.currentTimeMillis();
                     if (loaded.totalNetworkSpawners <= 0) loaded.totalNetworkSpawners = 356;
+                    if (loaded.mgmtAccount == null) loaded.mgmtAccount = "";
                     CFG = loaded;
                 }
             } else {
@@ -200,6 +201,7 @@ public final class OrderHelperClient implements ClientModInitializer {
             if (openPay > 0L) {
                 p.lastPaidAmount = openPay;
                 p.paidOut += openPay;
+                CFG.allTimeClientPaid += openPay;
                 PAY_QUEUE.addLast(new PayTask(p, openPay));
                 added = true;
             }
@@ -271,6 +273,8 @@ public final class OrderHelperClient implements ClientModInitializer {
             p.paidOut = 0.0;
             p.lastPaidAmount = 0.0;
         }
+        CFG.mgmtPaid = 0.0;
+        CFG.lastMgmtPaidAmount = 0.0;
         CFG.dailyEarned = 0.0;
         CFG.dailyItems = 0;
         CFG.dayStartMs = System.currentTimeMillis();
@@ -306,6 +310,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         boolean playerMode = false;
         boolean emergencyStop = true;
         String player = "";
+        String mgmtAccount = "";
         String searchTerm = "bone";
         String itemId = "minecraft:bone";
         int spawnerPages = 15;
@@ -313,6 +318,12 @@ public final class OrderHelperClient implements ClientModInitializer {
         int totalNetworkSpawners = 356;
         double dailyEarned = 0.0;
         int dailyItems = 0;
+        double mgmtPaid = 0.0;
+        double lastMgmtPaidAmount = 0.0;
+        long allTimeItems = 0L;
+        double allTimeEarned = 0.0;
+        double allTimeClientPaid = 0.0;
+        double allTimeMgmtEarned = 0.0;
         long dayStartMs = System.currentTimeMillis();
         List<Partner> partners = new ArrayList<>();
     }
@@ -394,17 +405,59 @@ public final class OrderHelperClient implements ClientModInitializer {
                         int count = Integer.parseInt(numStr);
                         this.deliveredItems += count;
                         CFG.dailyItems += count;
+                        CFG.allTimeItems += count;
                     }
                 } catch (Exception ignored) {}
             }
             if (lower.contains("auszahlung:") || lower.contains("verkauft für")) {
-                double gain = this.parsePrice(lower);
+                String slice = lower.contains("auszahlung:")
+                    ? lower.substring(lower.indexOf("auszahlung:") + 11)
+                    : lower.substring(lower.indexOf("verkauft für") + 12);
+                double gain = this.parseChatMoney(slice);
                 if (gain > 0.0) {
                     this.earnedMoney += gain;
                     CFG.dailyEarned += gain;
+                    CFG.allTimeEarned += gain;
+                    int totalSp = getEffectiveTotalSpawners();
+                    for (Partner p : CFG.partners) {
+                        double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
+                        double gross = gain * share;
+                        CFG.allTimeMgmtEarned += (gross - gross * (p.percent / 100.0));
+                    }
                     saveConfig();
                 }
             }
+        }
+
+        double parseChatMoney(String text) {
+            String cleaned = text.replace(".", "").replace(",", ".");
+            int i = 0;
+            while (i < cleaned.length()) {
+                if (Character.isDigit(cleaned.charAt(i))) {
+                    int start = i;
+                    boolean dot = false;
+                    while (i < cleaned.length()) {
+                        char ch = cleaned.charAt(i);
+                        if (Character.isDigit(ch)) i++;
+                        else if (ch == '.' && !dot) { dot = true; i++; }
+                        else break;
+                    }
+                    try {
+                        double val = Double.parseDouble(cleaned.substring(start, i));
+                        while (i < cleaned.length() && cleaned.charAt(i) == ' ') i++;
+                        if (i < cleaned.length()) {
+                            char suf = cleaned.charAt(i);
+                            if (suf == 'k') val *= 1_000.0;
+                            else if (suf == 'm') val *= 1_000_000.0;
+                            else if (suf == 'b') val *= 1_000_000_000.0;
+                        }
+                        return val;
+                    } catch (Exception ignored) {}
+                } else {
+                    i++;
+                }
+            }
+            return 0.0;
         }
 
         void msg(Minecraft c, String text) {
