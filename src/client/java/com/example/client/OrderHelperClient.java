@@ -108,15 +108,15 @@ public final class OrderHelperClient implements ClientModInitializer {
 
             if (currentPayTask == null && !PAY_QUEUE.isEmpty() && payCooldownTicks <= 0) {
                 currentPayTask = PAY_QUEUE.pollFirst();
-                payStepTimer = 14;
-                payCooldownTicks = 50;
+                payStepTimer = 18;
+                payCooldownTicks = 70;
                 payToastText = currentPayTask.partner.name + ": " + String.format(Locale.GERMANY, "$%,d", currentPayTask.amount);
                 payToastTicks = 100;
                 sendPartnerWebhook(currentPayTask.partner, currentPayTask.amount);
             }
 
             if (currentPayTask != null && client.player != null && client.player.connection != null) {
-                if (payStepTimer == 14) {
+                if (payStepTimer == 18) {
                     client.player.connection.sendCommand("pay " + currentPayTask.partner.name + " " + currentPayTask.amount);
                     if (currentPayTask.amount < 250_000L) {
                         currentPayTask = null;
@@ -127,6 +127,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 }
                 payStepTimer--;
             }
+
 
             if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof StatsScreen) && !(client.screen instanceof ChatScreen)) {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
