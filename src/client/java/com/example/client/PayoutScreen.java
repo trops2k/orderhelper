@@ -13,6 +13,7 @@ public class PayoutScreen extends Screen {
     private EditBox nameBox;
     private EditBox spawnerBox;
     private EditBox percentBox;
+    private EditBox mgmtNameBox;
     private int scrollOffset = 0;
     private boolean lastCooldownActive = false;
 
@@ -26,7 +27,7 @@ public class PayoutScreen extends Screen {
         this.clearWidgets();
         int cx = this.width / 2;
 
-        this.totalSpawnerBox = new EditBox(this.font, cx - 75, 24, 65, 18, Component.literal("Gesamt"));
+        this.totalSpawnerBox = new EditBox(this.font, cx - 75, 22, 70, 18, Component.literal("Gesamt"));
         this.totalSpawnerBox.setMaxLength(6);
         this.totalSpawnerBox.setValue(String.valueOf(OrderHelperClient.CFG.totalNetworkSpawners));
         this.totalSpawnerBox.setHint(Component.literal("Gesamt-Sp."));
@@ -38,19 +39,19 @@ public class PayoutScreen extends Screen {
                 OrderHelperClient.saveConfig();
                 this.init();
             } catch (NumberFormatException ignored) {}
-        }).bounds(cx - 5, 23, 105, 20).build());
+        }).bounds(cx, 21, 115, 20).build());
 
-        this.nameBox = new EditBox(this.font, cx - 180, 48, 105, 18, Component.literal("Name"));
+        this.nameBox = new EditBox(this.font, cx - 220, 45, 145, 18, Component.literal("Name"));
         this.nameBox.setMaxLength(24);
         this.nameBox.setHint(Component.literal("Spielername"));
         this.addRenderableWidget(this.nameBox);
 
-        this.spawnerBox = new EditBox(this.font, cx - 70, 48, 65, 18, Component.literal("Spawner"));
+        this.spawnerBox = new EditBox(this.font, cx - 70, 45, 75, 18, Component.literal("Spawner"));
         this.spawnerBox.setMaxLength(6);
         this.spawnerBox.setHint(Component.literal("Spawner"));
         this.addRenderableWidget(this.spawnerBox);
 
-        this.percentBox = new EditBox(this.font, cx, 48, 65, 18, Component.literal("Klient %"));
+        this.percentBox = new EditBox(this.font, cx + 10, 45, 75, 18, Component.literal("Klient %"));
         this.percentBox.setMaxLength(5);
         this.percentBox.setHint(Component.literal("Klient %"));
         this.addRenderableWidget(this.percentBox);
@@ -66,14 +67,67 @@ public class PayoutScreen extends Screen {
                     this.init();
                 } catch (NumberFormatException ignored) {}
             }
-        }).bounds(cx + 70, 47, 110, 20).build());
+        }).bounds(cx + 90, 44, 130, 20).build());
         int totalSpawners = OrderHelperClient.getEffectiveTotalSpawners();
         double dayMoney = OrderHelperClient.CFG.dailyEarned;
         boolean onCooldown = OrderHelperClient.isPayBusy();
         this.lastCooldownActive = onCooldown;
 
-        int listY = 92;
-        int maxVisible = Math.max(1, (this.height - 152) / 28);
+        double totalMgmtFee = 0.0;
+        for (OrderHelperClient.Partner p : OrderHelperClient.CFG.partners) {
+            double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
+            double gross = dayMoney * share;
+            totalMgmtFee += (gross - gross * (p.percent / 100.0));
+        }
+        if (dayMoney <= 0.0 && OrderHelperClient.CFG.delayTicks > 100) {
+            OrderHelperClient.CFG.delayTicks = 6;
+        }
+        double mgmtPaid = (OrderHelperClient.CFG.delayTicks < 0) ? -OrderHelperClient.CFG.delayTicks : 0.0;
+        double openMgmt = Math.max(0.0, totalMgmtFee - mgmtPaid);
+        long roundedMgmtPay = Math.round(openMgmt);
+
+        this.mgmtNameBox = new EditBox(this.font, cx - 148, 83, 100, 18, Component.literal("Verw.-Acc"));
+        this.mgmtNameBox.setMaxLength(24);
+        this.mgmtNameBox.setValue(OrderHelperClient.CFG.player != null ? OrderHelperClient.CFG.player : "");
+        this.mgmtNameBox.setHint(Component.literal("Verw.-Name"));
+        this.mgmtNameBox.setResponder(val -> {
+            OrderHelperClient.CFG.player = val.trim();
+            OrderHelperClient.saveConfig();
+        });
+        this.addRenderableWidget(this.mgmtNameBox);
+
+        String mgmtBtnLabel = onCooldown ? "Warte..." : (roundedMgmtPay > 0 ? "Auszahlen" : "Bezahlt");
+        Button mgmtPayBtn = Button.builder(Component.literal(mgmtBtnLabel), btn -> {
+            String target = this.mgmtNameBox.getValue().trim();
+            if (!target.isEmpty() && roundedMgmtPay > 0 && !OrderHelperClient.isPayBusy()) {
+                OrderHelperClient.CFG.delayTicks = -(int) Math.min(2_000_000_000L, Math.round(mgmtPaid + roundedMgmtPay));
+                OrderHelperClient.saveConfig();
+                OrderHelperClient.queueAutoPay(new OrderHelperClient.Partner(target, 0, 100.0), roundedMgmtPay);
+                this.init();
+            }
+        }).bounds(cx + 80, 82, 56, 20).build();
+        mgmtPayBtn.active = (roundedMgmtPay > 0 && !onCooldown && !this.mgmtNameBox.getValue().trim().isEmpty());
+        this.addRenderableWidget(mgmtPayBtn);
+
+        Button mgmtUndoBtn = Button.builder(Component.literal("↶"), btn -> {
+            if (mgmtPaid > 0.0) {
+                OrderHelperClient.CFG.delayTicks = 6;
+                OrderHelperClient.saveConfig();
+                this.init();
+            }
+        }).bounds(cx + 139, 82, 22, 20).build();
+        mgmtUndoBtn.active = (mgmtPaid > 0.0);
+        this.addRenderableWidget(mgmtUndoBtn);
+
+        this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
+            this.mgmtNameBox.setValue("");
+            OrderHelperClient.CFG.player = "";
+            OrderHelperClient.saveConfig();
+            this.init();
+        }).bounds(cx + 196, 82, 24, 20).build());
+
+        int listY = 112;
+        int maxVisible = Math.max(1, (this.height - 172) / 28);
         int start = Math.min(this.scrollOffset, Math.max(0, OrderHelperClient.CFG.partners.size() - 1));
         int end = Math.min(OrderHelperClient.CFG.partners.size(), start + maxVisible);
 
@@ -95,7 +149,7 @@ public class PayoutScreen extends Screen {
                     OrderHelperClient.queueAutoPay(p, roundedPay);
                     this.init();
                 }
-            }).bounds(cx + 42, listY + 2, 52, 20).build();
+            }).bounds(cx + 80, listY + 2, 56, 20).build();
             payBtn.active = (roundedPay > 0 && !onCooldown);
             this.addRenderableWidget(payBtn);
 
@@ -107,7 +161,7 @@ public class PayoutScreen extends Screen {
                     OrderHelperClient.saveConfig();
                     this.init();
                 }
-            }).bounds(cx + 97, listY + 2, 20, 20).build();
+            }).bounds(cx + 139, listY + 2, 22, 20).build();
             undoBtn.active = (p.paidOut > 0.0);
             this.addRenderableWidget(undoBtn);
 
@@ -115,7 +169,7 @@ public class PayoutScreen extends Screen {
                 if (this.minecraft != null) {
                     this.minecraft.setScreen(new PartnerEditScreen(this, p));
                 }
-            }).bounds(cx + 120, listY + 2, 34, 20).build());
+            }).bounds(cx + 164, listY + 2, 30, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
                 if (idx >= 0 && idx < OrderHelperClient.CFG.partners.size()) {
@@ -123,38 +177,56 @@ public class PayoutScreen extends Screen {
                     OrderHelperClient.saveConfig();
                     this.init();
                 }
-            }).bounds(cx + 157, listY + 2, 23, 20).build());
+            }).bounds(cx + 196, listY + 2, 24, 20).build());
 
             listY += 28;
         }
-
         int bottomY = this.height - 28;
-        this.addRenderableWidget(Button.builder(Component.literal("<- Zurück"), btn -> {
-            if (this.minecraft != null) this.minecraft.setScreen(this.parent);
-        }).bounds(cx - 180, bottomY, 64, 20).build());
+        boolean hasScroll = OrderHelperClient.CFG.partners.size() > maxVisible;
+        if (hasScroll) {
+            this.addRenderableWidget(Button.builder(Component.literal("<- Zurück"), btn -> {
+                if (this.minecraft != null) this.minecraft.setScreen(this.parent);
+            }).bounds(cx - 220, bottomY, 80, 20).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("Abrechnen & Reset"), btn -> {
-            OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
-            this.init();
-        }).bounds(cx - 112, bottomY, 114, 20).build());
-
-        Button payAllBtn = Button.builder(Component.literal(onCooldown ? "Zahlt aus..." : "Alle auszahlen"), btn -> {
-            if (!OrderHelperClient.isPayBusy()) {
-                OrderHelperClient.payAllOpenPartners();
+            this.addRenderableWidget(Button.builder(Component.literal("Abrechnen & Reset"), btn -> {
+                OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
                 this.init();
-            }
-        }).bounds(cx + 6, bottomY, 96, 20).build();
-        payAllBtn.active = !onCooldown;
-        this.addRenderableWidget(payAllBtn);
+            }).bounds(cx - 134, bottomY, 134, 20).build());
 
-        if (OrderHelperClient.CFG.partners.size() > maxVisible) {
+            Button payAllBtn = Button.builder(Component.literal(onCooldown ? "Zahlt aus..." : "Alle auszahlen"), btn -> {
+                if (!OrderHelperClient.isPayBusy()) {
+                    OrderHelperClient.payAllOpenPartners();
+                    this.init();
+                }
+            }).bounds(cx + 6, bottomY, 118, 20).build();
+            payAllBtn.active = !onCooldown;
+            this.addRenderableWidget(payAllBtn);
+
             this.addRenderableWidget(Button.builder(Component.literal("▲"), btn -> {
                 if (this.scrollOffset > 0) { this.scrollOffset--; this.init(); }
-            }).bounds(cx + 106, bottomY, 35, 20).build());
+            }).bounds(cx + 130, bottomY, 42, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("▼"), btn -> {
                 if (this.scrollOffset + maxVisible < OrderHelperClient.CFG.partners.size()) { this.scrollOffset++; this.init(); }
-            }).bounds(cx + 144, bottomY, 36, 20).build());
+            }).bounds(cx + 178, bottomY, 42, 20).build());
+        } else {
+            this.addRenderableWidget(Button.builder(Component.literal("<- Zurück"), btn -> {
+                if (this.minecraft != null) this.minecraft.setScreen(this.parent);
+            }).bounds(cx - 185, bottomY, 95, 20).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("Abrechnen & Reset"), btn -> {
+                OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
+                this.init();
+            }).bounds(cx - 82, bottomY, 150, 20).build());
+
+            Button payAllBtn = Button.builder(Component.literal(onCooldown ? "Zahlt aus..." : "Alle auszahlen"), btn -> {
+                if (!OrderHelperClient.isPayBusy()) {
+                    OrderHelperClient.payAllOpenPartners();
+                    this.init();
+                }
+            }).bounds(cx + 76, bottomY, 109, 20).build();
+            payAllBtn.active = !onCooldown;
+            this.addRenderableWidget(payAllBtn);
         }
     }
 
@@ -171,8 +243,8 @@ public class PayoutScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
-        g.drawCenteredString(this.font, this.title, cx, 8, 0xFFFFFFFF);
-        g.drawString(this.font, "Gesamt-Spawner:", cx - 180, 29, 0xFFCCCCCC);
+        g.drawCenteredString(this.font, this.title, cx, 7, 0xFFFFFFFF);
+        g.drawString(this.font, "Gesamt-Spawner:", cx - 220, 27, 0xFFCCCCCC);
 
         int totalSpawners = OrderHelperClient.getEffectiveTotalSpawners();
         int partnerSum = OrderHelperClient.getPartnerSpawnerSum();
@@ -184,7 +256,7 @@ public class PayoutScreen extends Screen {
         long elM = (elapsedMs % 3_600_000L) / 60_000L;
 
         String info = String.format(Locale.GERMANY, "Kasse: $%,.0f | Eigene Sp.: %d/%d | Seit Reset: %dh %dm", dayMoney, ownSpawners, totalSpawners, elH, elM);
-        g.drawCenteredString(this.font, info, cx, 74, 0xFFFFFF55);
+        g.drawCenteredString(this.font, info, cx, 68, 0xFFFFFF55);
 
         double totalClientAll = 0.0;
         double totalOpenClientPayouts = 0.0;
@@ -201,8 +273,16 @@ public class PayoutScreen extends Screen {
             totalMgmtFee += (gross - cPay);
         }
 
-        int listY = 92;
-        int maxVisible = Math.max(1, (this.height - 152) / 28);
+        double mgmtPaid = (OrderHelperClient.CFG.delayTicks < 0) ? -OrderHelperClient.CFG.delayTicks : 0.0;
+        double openMgmt = Math.max(0.0, totalMgmtFee - mgmtPaid);
+
+        g.fill(cx - 224, 79, cx + 224, 105, 0x66163860);
+        g.fill(cx - 224, 79, cx - 221, 105, 0xFF3B9EFF);
+        g.drawString(this.font, "§b§lVerw.-Acc:", cx - 216, 88, 0xFFFFFFFF);
+        g.drawString(this.font, String.format(Locale.GERMANY, "§bOffen: $%,.0f", openMgmt), cx - 42, 88, 0xFFFFFFFF);
+
+        int listY = 112;
+        int maxVisible = Math.max(1, (this.height - 172) / 28);
         int start = Math.min(this.scrollOffset, Math.max(0, OrderHelperClient.CFG.partners.size() - 1));
         int end = Math.min(OrderHelperClient.CFG.partners.size(), start + maxVisible);
 
@@ -218,8 +298,8 @@ public class PayoutScreen extends Screen {
 
             String top = String.format(Locale.GERMANY, "§f§l%s%s §7(%d/%d Sp. | %.0f%%/%.0f%%)", p.name, dcTag, p.spawners, totalSpawners, p.percent, mgmtPct);
             String bot = String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f) §bVerw.: $%,.0f", openPay, p.paidOut, mgmt);
-            g.drawString(this.font, top, cx - 180, listY, 0xFFFFFFFF);
-            g.drawString(this.font, bot, cx - 180, listY + 11, 0xFFFFFFFF);
+            g.drawString(this.font, top, cx - 220, listY, 0xFFFFFFFF);
+            g.drawString(this.font, bot, cx - 220, listY + 11, 0xFFFFFFFF);
             listY += 28;
         }
 
