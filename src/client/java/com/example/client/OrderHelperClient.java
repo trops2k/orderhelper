@@ -9,7 +9,9 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import net.fabricmc.api.ClientModInitializer;
@@ -51,11 +53,21 @@ public final class OrderHelperClient implements ClientModInitializer {
     private boolean prevP = false;
     private boolean prevU = false;
 
-    static String pendingPayPlayer = null;
-    static long pendingPayAmount = 0L;
-    static int pendingPayTimer = 0;
+    static final Deque<PayTask> PAY_QUEUE = new ArrayDeque<>();
+    static PayTask currentPayTask = null;
+    static int payStepTimer = 0;
+    static int payCooldownTicks = 0;
     static String payToastText = "";
     static int payToastTicks = 0;
+
+    static final class PayTask {
+        final Partner partner;
+        final long amount;
+        PayTask(Partner partner, long amount) {
+            this.partner = partner;
+            this.amount = amount;
+        }
+    }
 
     static Path resolveDesktopFolder() {
         Path home = Paths.get(System.getProperty("user.home"));
@@ -92,18 +104,28 @@ public final class OrderHelperClient implements ClientModInitializer {
             while (this.toggleKey.consumeClick()) {}
 
             if (payToastTicks > 0) payToastTicks--;
+            if (payCooldownTicks > 0) payCooldownTicks--;
 
-            if (pendingPayPlayer != null && client.player != null && client.player.connection != null) {
-                if (pendingPayTimer == 12) {
-                    client.player.connection.sendCommand("pay " + pendingPayPlayer + " " + pendingPayAmount);
-                    if (pendingPayAmount < 250_000L) {
-                        pendingPayPlayer = null;
+            if (currentPayTask == null && !PAY_QUEUE.isEmpty() && payCooldownTicks <= 0) {
+                currentPayTask = PAY_QUEUE.pollFirst();
+                payStepTimer = 14;
+                payCooldownTicks = 50;
+                payToastText = currentPayTask.partner.name + ": " + String.format(Locale.GERMANY, "$%,d", currentPayTask.amount);
+                payToastTicks = 100;
+                sendPartnerWebhook(currentPayTask.partner, currentPayTask.amount);
+            }
+
+            if (currentPayTask != null && client.player != null && client.player.connection != null) {
+                if (payStepTimer == 14) {
+                    client.player.connection.sendCommand("pay " + currentPayTask.partner.name + " " + currentPayTask.amount);
+                    if (currentPayTask.amount < 250_000L) {
+                        currentPayTask = null;
                     }
-                } else if (pendingPayTimer <= 0) {
-                    client.player.connection.sendCommand("pay " + pendingPayPlayer + " " + pendingPayAmount + " confirm");
-                    pendingPayPlayer = null;
+                } else if (payStepTimer <= 0) {
+                    client.player.connection.sendCommand("pay " + currentPayTask.partner.name + " " + currentPayTask.amount + " confirm");
+                    currentPayTask = null;
                 }
-                pendingPayTimer--;
+                payStepTimer--;
             }
 
             if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof ChatScreen)) {
@@ -157,12 +179,34 @@ public final class OrderHelperClient implements ClientModInitializer {
         return Math.max(CFG.totalNetworkSpawners, Math.max(1, getPartnerSpawnerSum()));
     }
 
-    static void queueAutoPay(String player, long amount) {
-        pendingPayPlayer = player;
-        pendingPayAmount = amount;
-        pendingPayTimer = 12;
-        payToastText = player + ": " + String.format(Locale.GERMANY, "$%,d", amount);
-        payToastTicks = 100;
+    static boolean isPayBusy() {
+        return payCooldownTicks > 0 || currentPayTask != null || !PAY_QUEUE.isEmpty();
+    }
+
+    static void queueAutoPay(Partner partner, long amount) {
+        if (amount <= 0L) return;
+        PAY_QUEUE.addLast(new PayTask(partner, amount));
+    }
+
+    static void payAllOpenPartners() {
+        int totalSpawners = getEffectiveTotalSpawners();
+        double dayMoney = CFG.dailyEarned;
+        boolean added = false;
+        for (Partner p : CFG.partners) {
+            double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
+            double gross = dayMoney * share;
+            double totalClientShare = gross * (p.percent / 100.0);
+            long openPay = Math.round(Math.max(0.0, totalClientShare - p.paidOut));
+            if (openPay > 0L) {
+                p.lastPaidAmount = openPay;
+                p.paidOut += openPay;
+                PAY_QUEUE.addLast(new PayTask(p, openPay));
+                added = true;
+            }
+        }
+        if (added) {
+            saveConfig();
+        }
     }
 
     static void sendPartnerWebhook(Partner p, long amount) {
@@ -192,7 +236,6 @@ public final class OrderHelperClient implements ClientModInitializer {
             } catch (Exception ignored) {}
         }, "OrderHelper-Discord").start();
     }
-
 
     static void exportAndResetDaily(String reason) {
         try {
@@ -226,6 +269,7 @@ public final class OrderHelperClient implements ClientModInitializer {
 
         for (Partner p : CFG.partners) {
             p.paidOut = 0.0;
+            p.lastPaidAmount = 0.0;
         }
         CFG.dailyEarned = 0.0;
         CFG.dailyItems = 0;
@@ -247,6 +291,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         int spawners;
         double percent;
         double paidOut = 0.0;
+        double lastPaidAmount = 0.0;
         String discordUserId = "";
         String webhookUrl = "";
         Partner(String name, int spawners, double percent) {
@@ -255,7 +300,6 @@ public final class OrderHelperClient implements ClientModInitializer {
             this.percent = percent;
         }
     }
-
 
     static final class Config {
         boolean spawnerMode = true;
