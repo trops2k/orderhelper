@@ -128,8 +128,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                 payStepTimer--;
             }
 
-
-            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof StatsScreen) && !(client.screen instanceof ChatScreen)) {
+            if (client.getWindow() != null && !(client.screen instanceof ConfigScreen) && !(client.screen instanceof PayoutScreen) && !(client.screen instanceof PartnerEditScreen) && !(client.screen instanceof StatsScreen) && !(client.screen instanceof HistoryScreen) && !(client.screen instanceof ChatScreen)) {
                 boolean downP = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_P);
                 boolean downU = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_U);
                 if (downP && !this.prevP) {
@@ -152,9 +151,9 @@ public final class OrderHelperClient implements ClientModInitializer {
                 Config loaded = GSON.fromJson(Files.readString(CFG_PATH), Config.class);
                 if (loaded != null) {
                     if (loaded.partners == null) loaded.partners = new ArrayList<>();
+                    if (loaded.history == null) loaded.history = new ArrayList<>();
                     if (loaded.dayStartMs <= 0L) loaded.dayStartMs = System.currentTimeMillis();
                     if (loaded.totalNetworkSpawners <= 0) loaded.totalNetworkSpawners = 356;
-                    if (loaded.mgmtAccount == null) loaded.mgmtAccount = "";
                     CFG = loaded;
                 }
             } else {
@@ -171,6 +170,15 @@ public final class OrderHelperClient implements ClientModInitializer {
         } catch (Exception ignored) {}
     }
 
+    static void recordPayout(String player, long amount, String type) {
+        if (amount <= 0L) return;
+        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM. HH:mm"));
+        CFG.history.add(new PayoutEntry(time, player, amount, type));
+        if (CFG.history.size() > 300) {
+            CFG.history.remove(0);
+        }
+    }
+
     static int getPartnerSpawnerSum() {
         int sum = 0;
         for (Partner p : CFG.partners) sum += Math.max(0, p.spawners);
@@ -179,6 +187,56 @@ public final class OrderHelperClient implements ClientModInitializer {
 
     static int getEffectiveTotalSpawners() {
         return Math.max(CFG.totalNetworkSpawners, Math.max(1, getPartnerSpawnerSum()));
+    }
+
+    static double getPartnerClientShare(Partner p) {
+        int totalSp = getEffectiveTotalSpawners();
+        double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
+        return (CFG.dailyEarned * share) * (p.percent / 100.0);
+    }
+
+    static double getPartnerMgmtFeeGenerated(Partner p) {
+        int totalSp = getEffectiveTotalSpawners();
+        double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
+        double gross = CFG.dailyEarned * share;
+        return Math.max(0.0, gross - (gross * (p.percent / 100.0)));
+    }
+
+    static double getSharedMgmtPool() {
+        double pool = 0.0;
+        for (Partner p : CFG.partners) {
+            if (p.shareMgmtFee) {
+                pool += getPartnerMgmtFeeGenerated(p);
+            }
+        }
+        return pool;
+    }
+
+    static double getPartnerMgmtBonus(Partner target) {
+        if (!target.getsMgmtShare) return 0.0;
+        double pool = getSharedMgmtPool();
+        if (pool <= 0.0) return 0.0;
+
+        int recipients = 0;
+        double explicitSum = 0.0;
+        int unconfiguredCount = 0;
+        for (Partner p : CFG.partners) {
+            if (p.getsMgmtShare) {
+                recipients++;
+                if (p.mgmtSharePercent > 0.0) explicitSum += p.mgmtSharePercent;
+                else unconfiguredCount++;
+            }
+        }
+        if (recipients <= 1) return pool;
+        if (target.mgmtSharePercent > 0.0) {
+            return pool * (Math.min(100.0, target.mgmtSharePercent) / 100.0);
+        }
+        double remainingPct = Math.max(0.0, 100.0 - explicitSum);
+        return unconfiguredCount > 0 ? pool * ((remainingPct / unconfiguredCount) / 100.0) : 0.0;
+    }
+
+    static double getPartnerTotalEntitlement(Partner p) {
+        return getPartnerClientShare(p) + getPartnerMgmtBonus(p);
     }
 
     static boolean isPayBusy() {
@@ -191,18 +249,15 @@ public final class OrderHelperClient implements ClientModInitializer {
     }
 
     static void payAllOpenPartners() {
-        int totalSpawners = getEffectiveTotalSpawners();
-        double dayMoney = CFG.dailyEarned;
         boolean added = false;
         for (Partner p : CFG.partners) {
-            double share = totalSpawners > 0 ? ((double) p.spawners / totalSpawners) : 0.0;
-            double gross = dayMoney * share;
-            double totalClientShare = gross * (p.percent / 100.0);
-            long openPay = Math.round(Math.max(0.0, totalClientShare - p.paidOut));
+            double totalEnt = getPartnerTotalEntitlement(p);
+            long openPay = Math.round(Math.max(0.0, totalEnt - p.paidOut));
             if (openPay > 0L) {
                 p.lastPaidAmount = openPay;
                 p.paidOut += openPay;
                 CFG.allTimeClientPaid += openPay;
+                recordPayout(p.name, openPay, p.getsMgmtShare ? "Klient + Verw." : "Klient");
                 PAY_QUEUE.addLast(new PayTask(p, openPay));
                 added = true;
             }
@@ -211,7 +266,6 @@ public final class OrderHelperClient implements ClientModInitializer {
             saveConfig();
         }
     }
-
     static void sendPartnerWebhook(Partner p, long amount) {
         if (p.webhookUrl == null || p.webhookUrl.isBlank()) return;
         final String url = p.webhookUrl.trim();
@@ -251,20 +305,17 @@ public final class OrderHelperClient implements ClientModInitializer {
             sb.append("[").append(time).append("] ").append(reason).append(System.lineSeparator());
             sb.append(String.format(Locale.GERMANY, "Gesamt-Einnahmen: $%,.2f | Gelieferte Items: %,d | Gesamt-Spawner: %,d", dayMoney, CFG.dailyItems, totalSp)).append(System.lineSeparator());
 
-            double totalClientPay = 0.0;
-            double totalMgmt = 0.0;
+            double totalAllPayouts = 0.0;
             for (Partner p : CFG.partners) {
-                double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
-                double gross = dayMoney * share;
-                double cPay = gross * (p.percent / 100.0);
-                double mgmt = gross - cPay;
-                totalClientPay += cPay;
-                totalMgmt += mgmt;
-                sb.append(String.format(Locale.GERMANY, " - %s (%d/%d Sp. | Klient %.0f%% / Verw. %.0f%%): Klient = $%,.2f | Verwaltung = $%,.2f | Befehl: /pay %s %d",
-                    p.name, p.spawners, totalSp, p.percent, (100.0 - p.percent), cPay, mgmt, p.name, Math.round(cPay))).append(System.lineSeparator());
+                double cPay = getPartnerClientShare(p);
+                double bonus = getPartnerMgmtBonus(p);
+                double totalEnt = cPay + bonus;
+                totalAllPayouts += totalEnt;
+                sb.append(String.format(Locale.GERMANY, " - %s (%d/%d Sp. | Klient %.0f%%): Klient = $%,.2f | Verw.-Bonus = $%,.2f | Gesamt = $%,.2f | Befehl: /pay %s %d",
+                    p.name, p.spawners, totalSp, p.percent, cPay, bonus, totalEnt, p.name, Math.round(totalEnt))).append(System.lineSeparator());
             }
-            double ownTotal = dayMoney - totalClientPay;
-            sb.append(String.format(Locale.GERMANY, "Summe Auszahlungen Klienten: $%,.2f | Dein Gesamt-Anteil (inkl. $%,.2f Verwaltung): $%,.2f", totalClientPay, totalMgmt, ownTotal)).append(System.lineSeparator());
+            double ownTotal = Math.max(0.0, dayMoney - totalAllPayouts);
+            sb.append(String.format(Locale.GERMANY, "Summe Auszahlungen: $%,.2f | Dein Gesamt-Gewinn: $%,.2f", totalAllPayouts, ownTotal)).append(System.lineSeparator());
             sb.append("====================================================").append(System.lineSeparator()).append(System.lineSeparator());
 
             Files.writeString(REPORT_PATH, sb.toString(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
@@ -274,8 +325,6 @@ public final class OrderHelperClient implements ClientModInitializer {
             p.paidOut = 0.0;
             p.lastPaidAmount = 0.0;
         }
-        CFG.mgmtPaid = 0.0;
-        CFG.lastMgmtPaidAmount = 0.0;
         CFG.dailyEarned = 0.0;
         CFG.dailyItems = 0;
         CFG.dayStartMs = System.currentTimeMillis();
@@ -291,12 +340,28 @@ public final class OrderHelperClient implements ClientModInitializer {
         return b.toString().toLowerCase(Locale.ROOT);
     }
 
+    static final class PayoutEntry {
+        String timestamp;
+        String player;
+        long amount;
+        String type;
+        PayoutEntry(String timestamp, String player, long amount, String type) {
+            this.timestamp = timestamp;
+            this.player = player;
+            this.amount = amount;
+            this.type = type;
+        }
+    }
+
     static final class Partner {
         String name;
         int spawners;
         double percent;
         double paidOut = 0.0;
         double lastPaidAmount = 0.0;
+        boolean shareMgmtFee = true;
+        boolean getsMgmtShare = false;
+        double mgmtSharePercent = 0.0;
         String discordUserId = "";
         String webhookUrl = "";
         Partner(String name, int spawners, double percent) {
@@ -311,7 +376,6 @@ public final class OrderHelperClient implements ClientModInitializer {
         boolean playerMode = false;
         boolean emergencyStop = true;
         String player = "";
-        String mgmtAccount = "";
         String searchTerm = "bone";
         String itemId = "minecraft:bone";
         int spawnerPages = 15;
@@ -319,14 +383,13 @@ public final class OrderHelperClient implements ClientModInitializer {
         int totalNetworkSpawners = 356;
         double dailyEarned = 0.0;
         int dailyItems = 0;
-        double mgmtPaid = 0.0;
-        double lastMgmtPaidAmount = 0.0;
         long allTimeItems = 0L;
         double allTimeEarned = 0.0;
         double allTimeClientPaid = 0.0;
         double allTimeMgmtEarned = 0.0;
         long dayStartMs = System.currentTimeMillis();
         List<Partner> partners = new ArrayList<>();
+        List<PayoutEntry> history = new ArrayList<>();
     }
 
     enum State {
@@ -674,7 +737,6 @@ public final class OrderHelperClient implements ClientModInitializer {
                 default -> {}
             }
         }
-
         void pause() { this.wait = Math.max(3, CFG.delayTicks); }
         void pause(int ticks) { this.wait = ticks; }
         boolean isHandled(Minecraft c) { return c.screen instanceof AbstractContainerScreen<?>; }
@@ -715,6 +777,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         boolean hasTarget(Minecraft c) {
             return this.countTarget(c) > 0;
         }
+
         int findByText(Minecraft c, AbstractContainerMenu menu, String... needles) {
             for (Slot s : menu.slots) {
                 if (s.container == c.player.getInventory()) continue;
@@ -778,7 +841,6 @@ public final class OrderHelperClient implements ClientModInitializer {
             }
             return best;
         }
-
         double parsePrice(String x) {
             double best = 0.0;
             for (String line : x.split("\n")) {
@@ -887,3 +949,4 @@ public final class OrderHelperClient implements ClientModInitializer {
         }
     }
 }
+
