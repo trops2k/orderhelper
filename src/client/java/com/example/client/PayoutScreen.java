@@ -132,27 +132,27 @@ public class PayoutScreen extends Screen {
         if (hasScroll) {
             this.addRenderableWidget(Button.builder(Component.literal("<- Zurück"), btn -> {
                 if (this.minecraft != null) this.minecraft.setScreen(this.parent);
-            }).bounds(cx - 220, bottomY, 54, 20).build());
+            }).bounds(cx - 220, bottomY, 62, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("Stats"), btn -> {
                 if (this.minecraft != null) this.minecraft.setScreen(new StatsScreen(this));
-            }).bounds(cx - 163, bottomY, 44, 20).build());
+            }).bounds(cx - 155, bottomY, 44, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("Historie"), btn -> {
                 if (this.minecraft != null) this.minecraft.setScreen(new HistoryScreen(this));
-            }).bounds(cx - 116, bottomY, 52, 20).build());
+            }).bounds(cx - 108, bottomY, 52, 20).build());
 
             this.addRenderableWidget(Button.builder(Component.literal("Abrechnen"), btn -> {
                 OrderHelperClient.exportAndResetDaily("Manuelle Abrechnung");
                 this.init();
-            }).bounds(cx - 61, bottomY, 74, 20).build());
+            }).bounds(cx - 53, bottomY, 72, 20).build());
 
             Button payAllBtn = Button.builder(Component.literal(onCooldown ? "Zahlt..." : "Alle auszahlen"), btn -> {
                 if (!OrderHelperClient.isPayBusy()) {
                     OrderHelperClient.payAllOpenPartners();
                     this.init();
                 }
-            }).bounds(cx + 16, bottomY, 128, 20).build();
+            }).bounds(cx + 22, bottomY, 122, 20).build();
             payAllBtn.active = !onCooldown;
             this.addRenderableWidget(payAllBtn);
 
