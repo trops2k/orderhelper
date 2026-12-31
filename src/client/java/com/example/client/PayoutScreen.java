@@ -61,13 +61,14 @@ public class PayoutScreen extends Screen {
                 try {
                     int spawners = Math.max(0, Integer.parseInt(this.spawnerBox.getValue().trim()));
                     double pct = Math.max(0.0, Math.min(100.0, Double.parseDouble(this.percentBox.getValue().trim().replace(",", "."))));
-                    OrderHelperClient.CFG.partners.add(new OrderHelperClient.Partner(name, spawners, pct));
+                    OrderHelperClient.Partner np = new OrderHelperClient.Partner(name, spawners, pct);
+                    np.pendingUntilReset = (OrderHelperClient.CFG.dailyEarned > 0.0);
+                    OrderHelperClient.CFG.partners.add(np);
                     OrderHelperClient.saveConfig();
                     this.init();
                 } catch (NumberFormatException ignored) {}
             }
         }).bounds(cx + 90, 44, 130, 20).build());
-
         boolean onCooldown = OrderHelperClient.isPayBusy();
         this.lastCooldownActive = onCooldown;
 
@@ -83,9 +84,9 @@ public class PayoutScreen extends Screen {
             double openPay = Math.max(0.0, totalEntitlement - p.paidOut);
             long roundedPay = Math.round(openPay);
 
-            String btnLabel = onCooldown ? "Warte..." : (roundedPay > 0 ? "Auszahlen" : "Bezahlt");
+            String btnLabel = p.pendingUntilReset ? "Wartet" : (onCooldown ? "Warte..." : (roundedPay > 0 ? "Auszahlen" : "Bezahlt"));
             Button payBtn = Button.builder(Component.literal(btnLabel), btn -> {
-                if (roundedPay > 0 && !OrderHelperClient.isPayBusy()) {
+                if (!p.pendingUntilReset && roundedPay > 0 && !OrderHelperClient.isPayBusy()) {
                     p.lastPaidAmount = roundedPay;
                     p.paidOut += roundedPay;
                     OrderHelperClient.CFG.allTimeClientPaid += roundedPay;
@@ -95,7 +96,7 @@ public class PayoutScreen extends Screen {
                     this.init();
                 }
             }).bounds(cx + 80, listY + 2, 56, 20).build();
-            payBtn.active = (roundedPay > 0 && !onCooldown);
+            payBtn.active = (!p.pendingUntilReset && roundedPay > 0 && !onCooldown);
             this.addRenderableWidget(payBtn);
 
             Button undoBtn = Button.builder(Component.literal("↶"), btn -> {
@@ -248,12 +249,16 @@ public class PayoutScreen extends Screen {
             double mgmtPct = 100.0 - p.percent;
 
             String dcTag = (p.webhookUrl != null && !p.webhookUrl.isBlank()) ? " §9[DC]" : "";
-            String roleTag = p.getsMgmtShare ? " §b[Verw]" : (!p.shareMgmtFee ? " §e[Nur Ich]" : "");
+            String roleTag = p.pendingUntilReset
+                ? " §6[Ab Reset]"
+                : (p.getsMgmtShare ? " §b[Verw]" : ((!p.shareMgmtFee && p.percent < 100.0) ? " §e[Nur Ich]" : ""));
 
             String top = String.format(Locale.GERMANY, "§f§l%s%s%s §7(%d/%d Sp. | %.0f%%/%.0f%%)", p.name, dcTag, roleTag, p.spawners, totalSpawners, p.percent, mgmtPct);
-            String bot = mgmtBonus > 0.0
-                ? String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f) §b+Verw.: $%,.0f", openPay, p.paidOut, mgmtBonus)
-                : String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f) §7Verw.-Geb.: $%,.0f", openPay, p.paidOut, mgmtFee);
+            String bot = p.pendingUntilReset
+                ? "§6Wartet auf nächsten Reset (wird aktuell nicht mitgezählt)"
+                : (mgmtBonus > 0.0
+                    ? String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f) §b+Verw.: $%,.0f", openPay, p.paidOut, mgmtBonus)
+                    : String.format(Locale.GERMANY, "§aOffen: $%,.0f §8(Gezahlt: $%,.0f) §7Verw.-Geb.: $%,.0f", openPay, p.paidOut, mgmtFee));
             g.drawString(this.font, top, cx - 220, listY, 0xFFFFFFFF);
             g.drawString(this.font, bot, cx - 220, listY + 11, 0xFFFFFFFF);
             listY += 28;
