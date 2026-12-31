@@ -181,7 +181,9 @@ public final class OrderHelperClient implements ClientModInitializer {
 
     static int getPartnerSpawnerSum() {
         int sum = 0;
-        for (Partner p : CFG.partners) sum += Math.max(0, p.spawners);
+        for (Partner p : CFG.partners) {
+            if (!p.pendingUntilReset) sum += Math.max(0, p.spawners);
+        }
         return sum;
     }
 
@@ -190,12 +192,14 @@ public final class OrderHelperClient implements ClientModInitializer {
     }
 
     static double getPartnerClientShare(Partner p) {
+        if (p.pendingUntilReset) return 0.0;
         int totalSp = getEffectiveTotalSpawners();
         double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
         return (CFG.dailyEarned * share) * (p.percent / 100.0);
     }
 
     static double getPartnerMgmtFeeGenerated(Partner p) {
+        if (p.pendingUntilReset) return 0.0;
         int totalSp = getEffectiveTotalSpawners();
         double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
         double gross = CFG.dailyEarned * share;
@@ -205,7 +209,7 @@ public final class OrderHelperClient implements ClientModInitializer {
     static double getSharedMgmtPool() {
         double pool = 0.0;
         for (Partner p : CFG.partners) {
-            if (p.shareMgmtFee) {
+            if (!p.pendingUntilReset && p.shareMgmtFee) {
                 pool += getPartnerMgmtFeeGenerated(p);
             }
         }
@@ -213,26 +217,25 @@ public final class OrderHelperClient implements ClientModInitializer {
     }
 
     static double getPartnerMgmtBonus(Partner target) {
-        if (!target.getsMgmtShare) return 0.0;
+        if (target.pendingUntilReset || !target.getsMgmtShare) return 0.0;
         double pool = getSharedMgmtPool();
         if (pool <= 0.0) return 0.0;
 
-        int recipients = 0;
+        if (target.mgmtSharePercent > 0.0) {
+            return pool * (Math.min(100.0, target.mgmtSharePercent) / 100.0);
+        }
+
         double explicitSum = 0.0;
         int unconfiguredCount = 0;
         for (Partner p : CFG.partners) {
-            if (p.getsMgmtShare) {
-                recipients++;
+            if (!p.pendingUntilReset && p.getsMgmtShare) {
                 if (p.mgmtSharePercent > 0.0) explicitSum += p.mgmtSharePercent;
                 else unconfiguredCount++;
             }
         }
-        if (recipients <= 1) return pool;
-        if (target.mgmtSharePercent > 0.0) {
-            return pool * (Math.min(100.0, target.mgmtSharePercent) / 100.0);
-        }
         double remainingPct = Math.max(0.0, 100.0 - explicitSum);
-        return unconfiguredCount > 0 ? pool * ((remainingPct / unconfiguredCount) / 100.0) : 0.0;
+        int totalParts = unconfiguredCount + 1;
+        return unconfiguredCount > 0 ? pool * ((remainingPct / totalParts) / 100.0) : 0.0;
     }
 
     static double getPartnerTotalEntitlement(Partner p) {
@@ -307,6 +310,7 @@ public final class OrderHelperClient implements ClientModInitializer {
 
             double totalAllPayouts = 0.0;
             for (Partner p : CFG.partners) {
+                if (p.pendingUntilReset) continue;
                 double cPay = getPartnerClientShare(p);
                 double bonus = getPartnerMgmtBonus(p);
                 double totalEnt = cPay + bonus;
@@ -324,6 +328,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         for (Partner p : CFG.partners) {
             p.paidOut = 0.0;
             p.lastPaidAmount = 0.0;
+            p.pendingUntilReset = false;
         }
         CFG.dailyEarned = 0.0;
         CFG.dailyItems = 0;
@@ -361,6 +366,7 @@ public final class OrderHelperClient implements ClientModInitializer {
         double lastPaidAmount = 0.0;
         boolean shareMgmtFee = true;
         boolean getsMgmtShare = false;
+        boolean pendingUntilReset = false;
         double mgmtSharePercent = 0.0;
         String discordUserId = "";
         String webhookUrl = "";
@@ -484,6 +490,7 @@ public final class OrderHelperClient implements ClientModInitializer {
                     CFG.allTimeEarned += gain;
                     int totalSp = getEffectiveTotalSpawners();
                     for (Partner p : CFG.partners) {
+                        if (p.pendingUntilReset) continue;
                         double share = totalSp > 0 ? ((double) p.spawners / totalSp) : 0.0;
                         double gross = gain * share;
                         CFG.allTimeMgmtEarned += (gross - gross * (p.percent / 100.0));
@@ -949,4 +956,3 @@ public final class OrderHelperClient implements ClientModInitializer {
         }
     }
 }
-
