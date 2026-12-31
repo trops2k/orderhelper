@@ -17,6 +17,7 @@ public class PartnerEditScreen extends Screen {
     private EditBox webhookBox;
     private boolean shareMgmtFee;
     private boolean getsMgmtShare;
+    private boolean pendingUntilReset;
 
     public PartnerEditScreen(Screen parent, OrderHelperClient.Partner partner) {
         super(Component.literal("Partner bearbeiten: " + partner.name));
@@ -24,18 +25,19 @@ public class PartnerEditScreen extends Screen {
         this.partner = partner;
         this.shareMgmtFee = partner.shareMgmtFee;
         this.getsMgmtShare = partner.getsMgmtShare;
+        this.pendingUntilReset = partner.pendingUntilReset;
     }
 
     @Override
     protected void init() {
         int cx = this.width / 2;
-        int y = 26;
+        int y = 24;
 
         this.nameBox = new EditBox(this.font, cx - 120, y, 240, 17, Component.literal("Name"));
         this.nameBox.setMaxLength(24);
         this.nameBox.setValue(this.partner.name);
         this.addRenderableWidget(this.nameBox);
-        y += 30;
+        y += 28;
 
         this.spawnerBox = new EditBox(this.font, cx - 120, y, 115, 17, Component.literal("Spawner"));
         this.spawnerBox.setMaxLength(6);
@@ -46,7 +48,16 @@ public class PartnerEditScreen extends Screen {
         this.percentBox.setMaxLength(5);
         this.percentBox.setValue(String.valueOf((int) this.partner.percent));
         this.addRenderableWidget(this.percentBox);
-        y += 24;
+        y += 22;
+
+        this.addRenderableWidget(Button.builder(
+            Component.literal("Status: " + (this.pendingUntilReset ? "§6Ab nächstem Reset" : "§aSofort Aktiv")),
+            btn -> {
+                this.pendingUntilReset = !this.pendingUntilReset;
+                btn.setMessage(Component.literal("Status: " + (this.pendingUntilReset ? "§6Ab nächstem Reset" : "§aSofort Aktiv")));
+            }
+        ).bounds(cx - 120, y, 240, 18).build());
+        y += 20;
 
         this.addRenderableWidget(Button.builder(
             Component.literal("Verw.-Gebühr teilen: " + (this.shareMgmtFee ? "§aJA" : "§cNEIN (Nur Ich)")),
@@ -54,8 +65,8 @@ public class PartnerEditScreen extends Screen {
                 this.shareMgmtFee = !this.shareMgmtFee;
                 btn.setMessage(Component.literal("Verw.-Gebühr teilen: " + (this.shareMgmtFee ? "§aJA" : "§cNEIN (Nur Ich)")));
             }
-        ).bounds(cx - 120, y, 240, 19).build());
-        y += 23;
+        ).bounds(cx - 120, y, 240, 18).build());
+        y += 20;
 
         this.addRenderableWidget(Button.builder(
             Component.literal("Bekommt Verw.-Anteil: " + (this.getsMgmtShare ? "§bJA" : "§7NEIN")),
@@ -63,28 +74,27 @@ public class PartnerEditScreen extends Screen {
                 this.getsMgmtShare = !this.getsMgmtShare;
                 btn.setMessage(Component.literal("Bekommt Verw.-Anteil: " + (this.getsMgmtShare ? "§bJA" : "§7NEIN")));
             }
-        ).bounds(cx - 120, y, 165, 19).build());
+        ).bounds(cx - 120, y, 165, 18).build());
 
-        this.mgmtPercentBox = new EditBox(this.font, cx + 50, y + 1, 70, 17, Component.literal("Verw %"));
+        this.mgmtPercentBox = new EditBox(this.font, cx + 50, y, 70, 17, Component.literal("Verw %"));
         this.mgmtPercentBox.setMaxLength(5);
         this.mgmtPercentBox.setValue(this.partner.mgmtSharePercent > 0 ? String.valueOf((int) this.partner.mgmtSharePercent) : "");
-        this.mgmtPercentBox.setHint(Component.literal("Anteil %"));
+        this.mgmtPercentBox.setHint(Component.literal("Auto %"));
         this.addRenderableWidget(this.mgmtPercentBox);
-        y += 34;
-
+        y += 30;
         this.discordIdBox = new EditBox(this.font, cx - 120, y, 240, 17, Component.literal("Discord User-ID"));
         this.discordIdBox.setMaxLength(30);
         this.discordIdBox.setValue(this.partner.discordUserId != null ? this.partner.discordUserId : "");
         this.discordIdBox.setHint(Component.literal("z.B. 123456789012345678"));
         this.addRenderableWidget(this.discordIdBox);
-        y += 31;
+        y += 29;
 
         this.webhookBox = new EditBox(this.font, cx - 120, y, 240, 17, Component.literal("Webhook URL"));
         this.webhookBox.setMaxLength(250);
         this.webhookBox.setValue(this.partner.webhookUrl != null ? this.partner.webhookUrl : "");
         this.webhookBox.setHint(Component.literal("https://discord.com..."));
         this.addRenderableWidget(this.webhookBox);
-        y += 24;
+        y += 22;
 
         this.addRenderableWidget(Button.builder(Component.literal("Speichern"), btn -> {
             String newName = this.nameBox.getValue().trim();
@@ -101,6 +111,7 @@ public class PartnerEditScreen extends Screen {
             } catch (NumberFormatException ignored) {
                 this.partner.mgmtSharePercent = 0.0;
             }
+            this.partner.pendingUntilReset = this.pendingUntilReset;
             this.partner.shareMgmtFee = this.shareMgmtFee;
             this.partner.getsMgmtShare = this.getsMgmtShare;
             this.partner.discordUserId = this.discordIdBox.getValue().trim();
@@ -119,10 +130,10 @@ public class PartnerEditScreen extends Screen {
         super.render(g, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
         g.drawCenteredString(this.font, this.title, cx, 6, 0xFFFFFFFF);
-        g.drawString(this.font, "Spielername:", cx - 120, 16, 0xFFCCCCCC);
-        g.drawString(this.font, "Spawner:", cx - 120, 46, 0xFFCCCCCC);
-        g.drawString(this.font, "Klient %:", cx + 5, 46, 0xFFCCCCCC);
-        g.drawString(this.font, "Discord User-ID:", cx - 120, 127, 0xFFCCCCCC);
-        g.drawString(this.font, "Discord-Webhook-URL:", cx - 120, 158, 0xFFCCCCCC);
+        g.drawString(this.font, "Spielername:", cx - 120, 14, 0xFFCCCCCC);
+        g.drawString(this.font, "Spawner:", cx - 120, 42, 0xFFCCCCCC);
+        g.drawString(this.font, "Klient %:", cx + 5, 42, 0xFFCCCCCC);
+        g.drawString(this.font, "Discord User-ID:", cx - 120, 134, 0xFFCCCCCC);
+        g.drawString(this.font, "Discord-Webhook-URL:", cx - 120, 163, 0xFFCCCCCC);
     }
 }
